@@ -24,9 +24,11 @@ godot --headless --path . --fixed-fps 60 -s tests/arsenal.gd    # einzeln: Waffe
 
 mkdir -p export/linux && touch export/.gdignore
 godot --headless --path . --export-release Linux export/linux/schwertspiel.x86_64
+mkdir -p export/windows
+godot --headless --path . --export-release Windows export/windows/schwertspiel.exe
 ```
 
-Der Export braucht die Linux-Exportvorlagen von Godot. `export/` und `.godot/` gehören nicht ins Repo.
+Der Export braucht die Exportvorlagen von Godot für Linux und Windows. `export/` und `.godot/` gehören nicht ins Repo.
 Bei jeder ausgelieferten Version `config/version` in `project.godot` erhöhen, im Koop brauchen alle dieselbe.
 
 GDScript-Fallen: Bei Werten ohne festen Typ den Typ hinschreiben (`var x: float = ...` statt `:=`), `randfn()` braucht zwei Argumente.
@@ -37,7 +39,7 @@ GDScript-Fallen: Bei Werten ohne festen Typ den Typ hinschreiben (`var x: float 
 - Kleine Schritte. Nichts von selbst dazubauen: Ideen werden erst besprochen und nur auf ausdrücklichen Wunsch gebaut.
 - Beim Ideensammeln nicht zu schnell konkret werden.
 - Ablauf: Version liefern, Rückmeldung abwarten, dann weiter.
-- Vorerst nur Linux-Versionen (CachyOS).
+- Versionen für Linux (CachyOS) und Windows. Zum Herunterladen liegen sie bei den GitHub-Releases, die Karte in `vondano/spiele` verweist darauf.
 - Spaß vor Realismus, nichts Nerviges, kein Friendly Fire.
 - Muss auch auf langsameren Rechnern flüssig laufen.
 - Neue Modi zuerst einzeln im Labor ausprobieren.
