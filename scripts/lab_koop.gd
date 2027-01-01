@@ -26,15 +26,16 @@ const EVENTS := {
 	"E": [TYPE_VECTOR3, TYPE_FLOAT, TYPE_FLOAT],                    # Explosion
 	"K": [TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR3, TYPE_FLOAT],        # Stein geworfen
 	"k": [TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR3],                    # wo der Stein jetzt ist
-	"W": [TYPE_INT],                                                # Katapult der Gegner zerstört
+	"W": [TYPE_INT],                                                # Geschütz oder Nest der Gegner zerstört
 	"U": [TYPE_STRING],                                             # Killstreak benutzt
 	"C": [],                                                        # Plätze tauschen
 	"M": [TYPE_STRING, TYPE_FLOAT],                                 # Meldung
 	# Nur vom Host:
 	"N": [TYPE_ARRAY], "P": [TYPE_INT, TYPE_PACKED_BYTE_ARRAY],     # neue Gruppen, Mauerwerk
-	"X": [TYPE_VECTOR3, TYPE_VECTOR3, TYPE_FLOAT],                  # Schuss der Gegner
+	"X": [TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR3, TYPE_FLOAT],        # Schuss der Gegner
+	"T": [TYPE_VECTOR3],                                            # Rakete trifft den Helikopter
 	"Z": [TYPE_ARRAY, TYPE_ARRAY], "Q": [TYPE_INT]}                 # Stand, Mitspieler weg
-const HOST_ONLY := ["N", "P", "X", "Z", "Q"]
+const HOST_ONLY := ["N", "P", "X", "T", "Z", "Q"]
 
 var lab: Lab
 var net: Net
@@ -224,7 +225,10 @@ func _play(who: int, e: Array) -> void:
 				lab.follow(lab.baus[e[1]], e[2])
 		"X":
 			if lab.mission:
-				lab.mission.incoming(e[1], e[2], e[3])
+				lab.mission.incoming(e[1], e[2], e[3], e[4])
+		"T":
+			if lab.mission:
+				lab.mission.rocket_hit(e[1])
 		"Z":
 			lab.waves.load_status(e[1])
 			if lab.mission:
@@ -429,6 +433,7 @@ func _my_state() -> PackedFloat32Array:
 		vel = Vector3.ZERO if lab._panel.visible else c.vel
 	elif lab.who is LabCatapult:
 		what = LabMate.Doing.SIEGE
+		sub = lab.who.kind
 		node = lab.who
 		turned = Quaternion(Vector3.UP, lab.who.yaw)
 		vel = Vector3.ZERO

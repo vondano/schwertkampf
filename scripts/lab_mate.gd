@@ -59,8 +59,12 @@ func apply(s: PackedFloat32Array) -> void:
 		_crafts[_sub] = craft
 	for k: int in _crafts:
 		_crafts[k].visible = _doing == Doing.FLY and k == _sub
+	if _doing == Doing.SIEGE and _siege and _siege.kind != _sub:
+		_siege.queue_free()
+		_siege = null
 	if _doing == Doing.SIEGE and _siege == null:
 		_siege = LabCatapult.new()
+		_siege.kind = clampi(_sub, 0, LabCatapult.KINDS.size() - 1)
 		add_child(_siege)
 		_siege.setup(lab)
 		_siege.build_model(LabCatapult.WOOD)

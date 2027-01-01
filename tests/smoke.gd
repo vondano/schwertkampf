@@ -603,7 +603,7 @@ func _stab_blocks(main: Node3D) -> bool:
 ## Ausholen: wie lange, wie weit und wie lange steht die Waffe still?
 func _windups(main: Node3D) -> bool:
 	var ok := true
-	for key: String in Weapon.PRESETS:
+	for key: String in Weapon.PRESETS.keys().slice(0, Weapon.ENEMY_KINDS):
 		var times := []
 		var still := []
 		main.start_round()

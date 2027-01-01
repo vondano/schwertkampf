@@ -82,6 +82,7 @@ const DEFS := [
 	["stay", "Teile bleiben liegen (s)", 6.0, [1.0, 20.0, 0.5]],
 	["march", "Gruppen rücken an", false, []],
 	["defend", "Verteidigung (Wellen)", false, []],
+	["wave", "Verteidigung beginnt bei Welle", 1, [1, 60, 1]],
 	["invert", "Fliegen: Maus umkehren", false, []],
 	["shadows", "Schatten", true, []]]
 
@@ -89,6 +90,8 @@ var opt := {"layout": WIDE}
 var link: Node                  ## main.gd, leer im Sandkasten
 var koop: LabKoop               ## nur mit link
 var mission: LabMission         ## nur bei Belagerung und Helikopter-Mission
+var valley := false             ## Gelände der Belagerung, sonst ist alles flach
+var tune: LabTunePanel          ## Regler fürs Fliegen
 var _next_group := 0
 var _next_stone := 0
 var who: LabControl             ## was gerade gesteuert wird, leer = freie Kamera
@@ -174,6 +177,8 @@ func _ready() -> void:
 			opt.defend = true
 		else:
 			mission = LabMission.new(self, link.mode)
+			valley = link.mode == "belagerung"
+	RenderingServer.global_shader_parameter_set("valley", 1.0 if valley else 0.0)
 	_build_hud()
 	guns.lab = self
 	waves.lab = self
@@ -195,6 +200,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	RenderingServer.global_shader_parameter_set("thermal", 0.0)
+	RenderingServer.global_shader_parameter_set("valley", 0.0)
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = ProjectSettings.get_setting("physics/common/physics_ticks_per_second")
 
@@ -439,6 +445,49 @@ func _group(at: Vector3, spots: PackedVector3Array) -> Group:
 	return g
 
 
+# --- Gelände -----------------------------------------------------------------
+
+func ground(at: Vector3) -> float:
+	return LabLand.height(at.x, at.z) if valley else 0.0
+
+
+func on_ground(at: Vector3) -> Vector3:
+	return Vector3(at.x, ground(at), at.z)
+
+
+## Dicht über dem Boden?
+func low(at: Vector3) -> bool:
+	return at.y - ground(at) < 1.0
+
+
+func slope(at: Vector3) -> Vector3:
+	if not valley:
+		return Vector3.UP
+	return Vector3(ground(at - Vector3.RIGHT) - ground(at + Vector3.RIGHT), 2.0, ground(at - Vector3.BACK) - ground(at + Vector3.BACK)).normalized()
+
+
+## Wie weit ein Strahl kommt, bevor er den Boden trifft, sonst far
+func ground_ray(from: Vector3, way: Vector3, far: float) -> float:
+	if not valley:
+		return maxf(-from.y / way.y, 0.0) if way.y < -0.0001 and -from.y / way.y < far else far
+	var t := 0.0
+	while t < far:
+		var next := minf(t + 2.0, far)
+		var at := from + way * next
+		if at.y <= ground(at):
+			for i in 9:
+				var mid := (t + next) * 0.5
+				if (from + way * mid).y <= ground(from + way * mid):
+					next = mid
+				else:
+					t = mid
+			return minf(next, far - 0.0001)
+		if way.y >= 0.0 and at.y > LabLand.TOP:
+			return far
+		t = next
+	return far
+
+
 # --- Ablauf ------------------------------------------------------------------
 
 func _physics_process(dt: float) -> void:
@@ -539,7 +588,7 @@ func near(at: Vector3, radius: float) -> Array:
 				var q := g.pos[i]
 				var d := (q.x - x) * (q.x - x) + (q.z - z) * (q.z - z)
 				# Höhe zählt erst, wenn es über oder unter der Figur ist
-				var high := maxf(absf(q.y + 0.9 - at.y) - 1.1, 0.0)
+				var high := maxf(absf(g.at.y + q.y + 0.9 - at.y) - 1.1, 0.0)
 				d += high * high
 				if d < radius * radius:
 					out.append([sqrt(d), g, i])
@@ -598,7 +647,7 @@ func to_pieces(at: Vector3, push: Vector3) -> void:
 	for k in int(lerpf(5, 1, thrift)):
 		var v := push * randf_range(0.4, 1.3) + Vector3(randf_range(-2, 2), randf_range(0, 4), randf_range(-2, 2))
 		_pieces.add(v, Vector3(now, 0.03, 0.025), Vector3.UP * 1.6, at + Vector3.UP, BLOOD, now + 1.6)
-	if at.y < 1.0:
+	if low(at):
 		stain(at + push * randf_range(0.0, 0.25), randf_range(0.2, 0.5), BLOOD)
 
 
@@ -645,10 +694,11 @@ func _tick_rags(dt: float) -> void:
 		var rag := _rags[i]
 		# Die ältesten zuerst: zu Staub, wenn die Zeit um ist oder der Platz gebraucht wird
 		if rag.age > rag.life or (i == 0 and _rags.size() > limit):
-			to_dust((rag.pts[0] - Vector3.UP * 0.9) * Vector3(1, 0, 1) - Vector3.UP * 0.7, Vector3.UP * 0.5)
+			to_dust(on_ground(rag.pts[0]) - Vector3.UP * 0.7, Vector3.UP * 0.5)
 			_rags.remove_at(i)
 			changed = true
 			continue
+		rag.floor_y = ground(rag.pts[0])
 		if rag.tick(dt) or changed:
 			_draw_rag(rag, i * parts)
 		i += 1
@@ -699,9 +749,17 @@ func explode(at: Vector3, radius: float, power: float) -> void:
 func _launch(at: Vector3, push: Vector3, chance: float, facing: float, from: float, to: float, tint: Color) -> void:
 	var life: float = opt.stay * lerpf(1.0, 0.45, thrift) * randf_range(0.8, 1.2) + 1.5
 	var i := _bodies.add(push, Vector3(now, life, chance), Vector3(facing, to, from), at, tint, now + life)
-	var land := (push.y + sqrt(maxf(push.y * push.y + 2.0 * 9.8 * (0.77 + at.y), 0.0))) / 9.8
+	# Gleiche Rechnung wie im Shader: Boden dort, wo es ungefähr landet
+	var deep := ground(at)
+	if valley:
+		deep = ground(at + push * _fall_time(at.y, push.y, deep))
+	var land := _fall_time(at.y, push.y, deep)
 	_lying[i] = {"at": at, "push": push, "start": now, "land": land, "end": now + life,
-		"chance": chance, "facing": facing, "from": from, "to": to, "tint": tint}
+		"chance": chance, "facing": facing, "from": from, "to": to, "tint": tint, "deep": deep}
+
+
+func _fall_time(high: float, up: float, deep: float) -> float:
+	return (up + sqrt(maxf(up * up + 2.0 * 9.8 * maxf(0.77 + high - deep, 0.0), 0.0))) / 9.8
 
 
 ## Wo eine fliegende oder liegende Figur gerade ist. Gleiche Rechnung wie fly() im Shader.
@@ -711,7 +769,7 @@ func _where(b: Dictionary) -> Vector3:
 	var push: Vector3 = b.push
 	var q := maxf(t - land, 0.0)
 	var way := minf(t, land) + 0.55 * (1.0 - exp(-q * 2.6)) / 2.6
-	var y := maxf(b.at.y + push.y * t - 4.9 * t * t, -0.77) if t < land else -0.77
+	var y: float = maxf(b.at.y + push.y * t - 4.9 * t * t, b.deep - 0.77) if t < land else b.deep - 0.77
 	return Vector3(b.at.x + push.x * way, y, b.at.z + push.z * way)
 
 
@@ -736,7 +794,7 @@ func _stir(at: Vector3, radius: float, power: float) -> void:
 		var flying: bool = t < b.land
 		_lying.erase(i)
 		_bodies.remove(i)
-		spot.y = maxf(spot.y, 0.0) if not flying else spot.y
+		spot.y = maxf(spot.y, ground(spot)) if not flying else spot.y
 		if share < 0.55:
 			_scatter(spot, away, share, power)
 			continue
@@ -824,11 +882,11 @@ func _show_blast(at: Vector3, radius: float) -> void:
 	for i in int((4 if small else 26) * fewer):
 		var v := Vector3(randfn(0, 1), absf(randfn(0.6, 0.8)), randfn(0, 1)) * (4.0 + radius * 1.1)
 		_puffs.add(v, Vector3(now, randf_range(0.3, 0.8), 0.035), Vector3(2, randf(), 9.8), at + Vector3.UP * 0.3, Color(1.0, 0.75, 0.35), now + 0.8)
-	for i in int((3 if small else 22) * fewer) if at.y < 1.0 else 0:
+	for i in int((3 if small else 22) * fewer) if low(at) else 0:
 		var v := Vector3(randfn(0, 1), absf(randfn(1.2, 0.8)), randfn(0, 1)) * (2.0 + radius * 0.55)
 		var r := randf_range(0.03, 0.11)
 		_pieces.add(v, Vector3(now, r * 1.2, r), Vector3(randfn(0, 1), 1, randfn(0, 1)).normalized() * 2.2, at + Vector3.UP * 0.1, EARTH * randf_range(0.6, 1.3), now + 2.2)
-	if at.y < 1.0:
+	if low(at):
 		stain(at, radius * 0.5, Color(0.05, 0.04, 0.035, 0.0))
 	var light := _lights[_next_light]
 	_next_light = (_next_light + 1) % _lights.size()
@@ -854,7 +912,7 @@ func stain(at: Vector3, radius: float, color: Color) -> void:
 	_next_stain = (_next_stain + 1) % _stains.instance_count
 	_stains.visible_instance_count = maxi(_stains.visible_instance_count, i + 1)
 	var turn := Basis(Vector3.UP, randf() * TAU) * Basis.from_scale(Vector3(radius, 1, radius * randf_range(0.6, 1.0)))
-	_stains.set_instance_transform(i, Transform3D(turn, Vector3(at.x, 0.015 + i * 0.00005, at.z)))
+	_stains.set_instance_transform(i, Transform3D(turn, Vector3(at.x, ground(at) + 0.015 + i * 0.00005 + (0.05 if valley else 0.0), at.z)))
 	_stains.set_instance_color(i, color)
 
 
@@ -899,13 +957,17 @@ func _tick_stones(dt: float) -> void:
 		s.node.position += s.vel * dt
 		var at := s.node.position
 		var speed := (s.vel * Vector3(1, 0, 1)).length()
-		if at.y < rest:
-			s.node.position.y = rest
-			if s.vel.y < -4.0:
-				_impact(s, at, -s.vel.y)
+		var deep := ground(at)
+		if at.y < deep + rest:
+			s.node.position.y = deep + rest
+			# Am Hang bleibt der Schwung bergab erhalten, dadurch rollt er weiter.
+			var up := slope(at)
+			var into := -s.vel.dot(up)
+			if into > 4.0:
+				_impact(s, at, into)
 				if mission and s.owner == 0:
 					mission.struck(at, 4.0)
-			s.vel.y = -s.vel.y * 0.2 if s.vel.y < -2.5 else 0.0
+			s.vel += up * maxf(into, 0.0) * (1.2 if into > 2.5 else 1.0)
 			var drag := exp(-0.35 * dt) if s.landed else 0.9
 			s.vel.x *= drag
 			s.vel.z *= drag
@@ -920,8 +982,8 @@ func _tick_stones(dt: float) -> void:
 		if speed > 0.8 and s.owner == 0:
 			_mow(s, speed)
 		if s.landed and speed > 3.0 and randf() < 0.25:
-			puff(Vector3(at.x, 0.3, at.z), Vector3.UP, rest * 1.1, 1.2, Color(0.42, 0.36, 0.28, 0.4), 0.2)
-		if s.landed and speed < 0.8:
+			puff(on_ground(at) + Vector3.UP * 0.3, Vector3.UP, rest * 1.1, 1.2, Color(0.42, 0.36, 0.28, 0.4), 0.2)
+		if s.landed and speed < 0.8 and slope(at).y > 0.985:
 			s.vel = Vector3.ZERO
 		if s.time > 14.0:
 			_stones.erase(s)
@@ -933,11 +995,11 @@ func _impact(s: Stone, at: Vector3, speed: float) -> void:
 	for i in int(6 + 8 * big):
 		var a := randf() * TAU
 		var out := Vector3(cos(a), 0.25, sin(a))
-		puff(Vector3(at.x, 0.3, at.z) + out * s.radius, out * 5.0 * big, 1.4 * big, randf_range(0.8, 1.6), Color(0.42, 0.36, 0.28, 0.5), 0.2)
+		puff(on_ground(at) + Vector3.UP * 0.3 + out * s.radius, out * 5.0 * big, 1.4 * big, randf_range(0.8, 1.6), Color(0.42, 0.36, 0.28, 0.5), 0.2)
 	for i in int(14 * big):
 		var r := randf_range(0.03, 0.1)
 		var v := Vector3(randfn(0, 1), absf(randfn(1.6, 0.7)), randfn(0, 1)) * 3.5 * big
-		_pieces.add(v, Vector3(now, r, r), Vector3.UP * 2.0, Vector3(at.x, 0.1, at.z), EARTH * randf_range(0.6, 1.3), now + 2.0)
+		_pieces.add(v, Vector3(now, r, r), Vector3.UP * 2.0, on_ground(at) + Vector3.UP * 0.1, EARTH * randf_range(0.6, 1.3), now + 2.0)
 	stain(at, s.radius * 1.2, Color(0.12, 0.09, 0.06, 0.0))
 	_shake = maxf(_shake, minf(big * 9.0 / (camera.position.distance_to(at) + 6.0), 1.0))
 	sound("boom", at, clampf(big * 0.6, 0.2, 0.9), 0.62)
@@ -966,7 +1028,7 @@ func _mow(s: Stone, speed: float) -> void:
 				to_dust(stood, push)
 			else:
 				to_pieces(stood, push)
-			if stood.y < 1.0:
+			if low(stood):
 				stain(stood, 0.5, BLOOD)
 		else:
 			to_body(stood, push)
@@ -1141,7 +1203,7 @@ func _tick_lumps(dt: float) -> void:
 			for k in hits.size():
 				var at: Vector3 = hits[k][0]
 				var n: int = hits[k][1]
-				at.y = maxf(at.y, 0.1)
+				at.y = maxf(at.y, ground(at) + 0.1)
 				var out := Vector3(randfn(0, 1), 0, randfn(0, 1)) * 2.0
 				_debris(at, l.plan.half[n], l.plan.tint[n], out + l.vel * Vector3(0.6, 0, 0.6) + Vector3.UP * randf_range(0.5, 2.8), randf() < 0.55)
 				if randf() < lerpf(0.35, 0.1, thrift):
@@ -1245,8 +1307,9 @@ func aim_point(way: Vector3) -> Vector3:
 ## Verfolgt einen Strahl. what: "" = nichts, "boden", "gegner", "luft", "puppe", "wand"
 func trace(from: Vector3, way: Vector3, far: float) -> Dictionary:
 	var hit := {"far": far, "what": ""}
-	if way.y < -0.0001 and -from.y / way.y < far:
-		hit.far = maxf(-from.y / way.y, 0.0)
+	var down := ground_ray(from, way, far)
+	if down < far:
+		hit.far = down
 		hit.what = "boden"
 	for g in groups:
 		if g.left == 0:
@@ -1411,7 +1474,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			_yaw -= event.relative.x * 0.0025
 			_pitch = clampf(_pitch - event.relative.y * 0.0025, -1.5, 1.0)
-	elif event is InputEventMouseButton and not _panel.visible:
+	elif event is InputEventMouseButton and not _panel.visible and not tune.visible:
 		if who:
 			who.button(event.button_index, event.pressed)
 		elif event.button_index == MOUSE_BUTTON_LEFT:
@@ -1428,7 +1491,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var code: Key = event.physical_keycode
 		if code == KEY_TAB or code == KEY_ESCAPE:
-			show_panel(not _panel.visible)
+			if tune.visible:
+				tune.close()
+			else:
+				show_panel(not _panel.visible)
 		elif _panel.visible or (who and who.key(code)):
 			return
 		elif mission or (koop and code in [KEY_B, KEY_X]):
@@ -1499,7 +1565,9 @@ func _process(dt: float) -> void:
 	for node: GeometryInstance3D in [_bodies, _pieces, _bricks, _rag_node]:
 		node.custom_aabb = AABB(Vector3(mid.x - 450, -20, mid.z - 450), Vector3(900, 400, 900))
 	_say.visible = Time.get_ticks_msec() / 1000.0 < _say_until
-	_sight.show_kind(who.sight() if who else "punkt")
+	var aim := who.sight() if who else "punkt"
+	_sight.show_kind(aim, player._zoom())
+	_info.modulate.a = 0.0 if aim in ["acog", "fernrohr"] else 1.0     # verdeckt sonst die Sicht
 	_shake = maxf(_shake - real * 1.6, 0.0)
 	camera.h_offset = randf_range(-1, 1) * _shake * 0.35
 	camera.v_offset = randf_range(-1, 1) * _shake * 0.35
@@ -1545,6 +1613,8 @@ func _build_hud() -> void:
 		label.add_theme_color_override("font_outline_color", Color(0.08, 0.09, 0.1))
 		label.add_theme_constant_override("outline_size", 5)
 	hud.add_child(_info)
+	tune = LabTunePanel.new()
+	tune.lab = self
 	_say.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_say.offset_left = -400
 	_say.offset_right = 400
@@ -1559,6 +1629,7 @@ func _build_hud() -> void:
 	_hum.volume_db = -20.0
 	editor.build(hud)
 	hud.add_child(_panel)
+	hud.add_child(tune)
 	_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	if koop:
 		_koop_panel()
@@ -1592,6 +1663,7 @@ func _build_hud() -> void:
 		go.custom_minimum_size = Vector2(140, 34)
 		go.pressed.connect(jump_into.bind(entry[1]))
 		grid.add_child(go)
+	_panel_button(left, "Flugverhalten einstellen", tune.open)
 	var title := Label.new()
 	title.text = "Aufbau"
 	box.add_child(title)
@@ -1661,6 +1733,8 @@ func _koop_panel() -> void:
 		for entry: Array in [["Zu Fuß", "zufuss"], ["Freie Kamera mit Katapult und Co.", "frei"], ["Helikopter", "heli"], ["Düsenjäger", "jet"],
 				["Doppeldecker", "doppel"], ["Drachenflieger", "drache"], ["Drohne", "drohne"]]:
 			buttons.append([entry[0], jump_into.bind(entry[1])])
+	if mission == null or mission.kind == "heli":
+		buttons.append(["Flugverhalten einstellen (G)", tune.open])
 	if koop.host():
 		buttons.append(["Neu starten (R)", func() -> void:
 			restart()
@@ -1677,7 +1751,8 @@ func _koop_panel() -> void:
 			check.toggled.connect(func(on: bool) -> void: edit(key, on))
 			box.add_child(check)
 	if koop.host():
-		box.add_child(Menu.mode_box(link.mode, func(key: String) -> void: link.menu.mode = key))
+		link.menu.mode = link.mode
+		box.add_child(link.menu.picker())
 		_panel_button(box, "Diesen Modus starten", func() -> void: link.start_mode.call_deferred(link.menu.mode))
 	_panel_button(box, "Zum Hauptmenü", func() -> void: link.to_menu.call_deferred())
 	_panel.hide()
@@ -1713,6 +1788,8 @@ func edit(key: String, v: Variant) -> void:
 		_labels[key][0].text = "%s: %s" % [_labels[key][1], str(snappedf(v, 0.1)) if key in ["radius", "power", "stay"] else str(int(v))]
 	if key == "layout":
 		_layout_box.select(v)
+	if key == "wave" and opt.defend and who_ready:
+		_restart_soon()
 	if key in ["count", "size", "layout"] and _bodies and is_inside_tree() and who_ready:
 		_restart_soon()
 	if key == "shadows":

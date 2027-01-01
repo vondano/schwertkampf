@@ -11,6 +11,7 @@ var pts := PackedVector3Array()
 var age := 0.0
 var life := 6.0
 var color := Color.WHITE
+var floor_y := 0.0              ## Höhe des Bodens hier
 var _old := PackedVector3Array()
 var _still := 0.0
 
@@ -66,7 +67,7 @@ func tick(dt: float) -> bool:
 			pts[a] += d
 			pts[b] -= d
 	for i in pts.size():
-		var low := 0.14 if i == 2 else 0.06
+		var low := floor_y + (0.14 if i == 2 else 0.06)
 		if pts[i].y < low:
 			pts[i].y = low
 			_old[i].x = lerpf(_old[i].x, pts[i].x, 0.25)

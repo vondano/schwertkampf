@@ -55,6 +55,7 @@ func think(f: Fighter, _enemy: Fighter, dt: float) -> void:
 	f.move = Vector2(
 		_key(KEY_D) - _key(KEY_A),
 		_key(KEY_W) - _key(KEY_S))
+	f.sprint = _key(KEY_SHIFT) > 0.0
 	var sensitivity: float = Settings.value("empfindlichkeit")
 	var mouse := Vector2(_mouse.x, -_mouse.y) * sensitivity * 0.001
 	_mouse = Vector2.ZERO

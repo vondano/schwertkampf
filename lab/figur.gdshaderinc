@@ -3,6 +3,7 @@
 // UV.y = Material: 0 Haut, 1 Stahl, 2 Holz
 
 #include "waerme.gdshaderinc"
+#include "gelaende.gdshaderinc"
 
 float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 
@@ -41,9 +42,19 @@ void pose(inout vec3 v, inout vec3 n, float part, vec4 legs, vec4 arms) {
 	}
 }
 
+float land_at(vec3 p, vec3 v, float low) {
+	float t = (v.y + sqrt(max(v.y * v.y + 19.6 * max(p.y - low, 0.0), 0.0))) / 9.8;
+	return ground_at(p.xz + v.xz * t);
+}
+
 // Wurf mit einem Aufprall und Rutschen, ganz ohne Zwischenschritte berechnet
 vec3 fly(vec3 p, vec3 v, float t, float low, out float land, out float rest) {
 	float g = 9.8;
+	// Boden dort, wo es ungefähr landet
+	if (valley > 0.5) {
+		float here = land_at(p, v, low + ground_at(p.xz));
+		low += here;
+	}
 	float hit = sqrt(max(v.y * v.y + 2.0 * g * max(p.y - low, 0.0), 0.0));
 	land = (v.y + hit) / g;
 	float up = hit * 0.3;

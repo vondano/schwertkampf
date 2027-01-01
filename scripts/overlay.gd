@@ -46,7 +46,8 @@ func _dot(at: Vector2, radius: float, tint: Color) -> void:
 
 func _arrow(who: Fighter, wide: float) -> void:
 	var at := _screen(who.p[Fighter.HEAD] + Vector3.UP * 0.32)
-	if at != Vector2.INF:
+	# Dicht an der Kamera liegt der Punkt sonst Kilometer neben dem Bild.
+	if Rect2(Vector2.ZERO, size).grow(50.0).has_point(at):
 		draw_colored_polygon(PackedVector2Array([
 			at + Vector2(-wide - 2, -wide - 1), at + Vector2(wide + 2, -wide - 1), at + Vector2(0, 3)]), EDGE)
 		draw_colored_polygon(PackedVector2Array([

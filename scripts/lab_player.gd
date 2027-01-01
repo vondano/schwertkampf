@@ -4,6 +4,12 @@ extends LabControl
 
 const EYE := 1.62
 const GRAVITY := 16.0
+## Visiere zum Ausprobieren, T wechselt. Das Zielfernrohr zoomt mit dem Mausrad.
+enum Sight {BARE, DOT, ACOG, SCOPE}
+const SIGHTS := ["ohne", "Red Dot", "ACOG 4x", "Zielfernrohr"]
+const SNIPER := 4
+const RAILGUN := 12
+const SCOPE_ZOOM := [2.0, 14.0]
 
 var yaw := 0.0
 var pitch := 0.0
@@ -12,6 +18,8 @@ var gun := 1
 var first := false
 var chute := false
 var zoomed := false
+var sights := {SNIPER: Sight.SCOPE, RAILGUN: Sight.SCOPE}   ## Waffe -> Visier
+var powers := {RAILGUN: 3.0}                                ## Waffe -> Vergrößerung des Zielfernrohrs
 var _fire := false
 var _wait := 0.0
 var _grounded := true
@@ -81,6 +89,37 @@ func pick(i: int) -> void:
 		n.queue_free()
 	for part: Array in LabGuns.GUNS[gun].form:
 		block(_held, part[0], part[1], part[2], Vector3(part[3] if part.size() > 3 else 0.0, 0, 0), 0.5)
+	_mount()
+
+
+## Nur Schusswaffen bekommen ein Visier.
+func can_fit() -> bool:
+	return LabGuns.GUNS[gun].kind == "ray" or LabGuns.GUNS[gun].get("sort") in ["granate", "rakete"]
+
+
+func fitted() -> Sight:
+	return sights.get(gun, Sight.BARE) if can_fit() else Sight.BARE
+
+
+## Das Visier als Bauteil auf der Waffe
+func _mount() -> void:
+	var dark := Color(0.06, 0.065, 0.07)
+	match fitted():
+		Sight.DOT:
+			# Kleiner Rahmen, durch den man schaut
+			for side: float in [-1.0, 1.0]:
+				block(_held, Vector3(0.006, 0.062, 0.03), Vector3(side * 0.033, DOT_HIGH, -0.12), dark)
+				block(_held, Vector3(0.072, 0.006, 0.03), Vector3(0, DOT_HIGH + side * 0.031, -0.12), dark)
+			block(_held, Vector3(0.03, 0.03, 0.07), Vector3(0, DOT_HIGH - 0.045, -0.12), dark)
+		Sight.ACOG:
+			block(_held, Vector3(0.05, 0.055, 0.15), Vector3(0, 0.11, -0.12), dark)
+			block(_held, Vector3(0.012, 0.01, 0.1), Vector3(0, 0.142, -0.12), Color(0.8, 0.1, 0.05))
+		Sight.SCOPE:
+			if gun != SNIPER:
+				tube(_held, 0.028, 0.3, Vector3(0, 0.11, -0.15), dark)
+
+
+const DOT_HIGH := 0.118         ## Mitte des Red Dot über der Hand
 
 
 func look(move: Vector2) -> void:
@@ -90,7 +129,13 @@ func look(move: Vector2) -> void:
 
 
 func _zoom() -> float:
-	return LabGuns.GUNS[gun].get("zoom", 1.7) if zoomed else 1.0
+	if not zoomed:
+		return 1.0
+	match fitted():
+		Sight.DOT: return 1.4
+		Sight.ACOG: return 4.0
+		Sight.SCOPE: return powers.get(gun, 6.0)
+	return 1.7
 
 
 func button(which: int, on: bool) -> void:
@@ -102,11 +147,19 @@ func button(which: int, on: bool) -> void:
 		MOUSE_BUTTON_RIGHT:
 			zoomed = on
 		MOUSE_BUTTON_WHEEL_DOWN:
-			if on:
+			if on and zoomed and fitted() == Sight.SCOPE:
+				_turn_scope(0.8)
+			elif on:
 				pick(gun + 1)
 		MOUSE_BUTTON_WHEEL_UP:
-			if on:
+			if on and zoomed and fitted() == Sight.SCOPE:
+				_turn_scope(1.25)
+			elif on:
 				pick(gun - 1)
+
+
+func _turn_scope(factor: float) -> void:
+	powers[gun] = clampf(powers.get(gun, 6.0) * factor, SCOPE_ZOOM[0], SCOPE_ZOOM[1])
 
 
 func key(code: Key) -> bool:
@@ -116,6 +169,13 @@ func key(code: Key) -> bool:
 		pick(9)
 	elif code == KEY_V:
 		first = not first
+	elif code == KEY_T:
+		if can_fit():
+			sights[gun] = (fitted() + 1) % SIGHTS.size()
+			pick(gun)
+			lab.say("Visier: " + SIGHTS[fitted()], 1.5)
+		else:
+			lab.say("Auf diese Waffe passt kein Visier.", 1.5)
 	elif code == KEY_E:
 		var best: LabCraft = null
 		for c in lab.crafts:
@@ -176,6 +236,8 @@ func step(dt: float) -> void:
 		for b in lab.baus:
 			for hit: Array in b.query(position + Vector3.UP * 0.3, 0.4):
 				var i: int = hit[1]
+				if b.plan.gate.has(i):
+					continue
 				var top: float = b.at.y + b.plan.pos[i].y + absf(b.plan.turn[i].y.y) * b.plan.half[i].y
 				var spot := b.at + b.plan.closest(i, position - b.at)
 				if top < position.y + 0.42 and Vector2(spot.x - position.x, spot.z - position.z).length() < 0.2:
@@ -183,6 +245,8 @@ func step(dt: float) -> void:
 			for high: float in [0.75, 1.2, 1.65]:
 				var at := position + Vector3.UP * high
 				for hit: Array in b.query(at, 0.32):
+					if b.plan.gate.has(hit[1]):
+						continue        # durchs eigene Tor geht man einfach hindurch
 					var out := at - b.at - b.plan.closest(hit[1], at - b.at)
 					var gap := 0.32 - out.length()
 					out.y = 0.0
@@ -204,18 +268,21 @@ func _camera(dt: float) -> void:
 	var turn := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	cam.basis = turn
 	cam.fov = lerpf(cam.fov, 65.0 / _zoom(), 1.0 - exp(-14.0 * dt))
-	var close := first or (zoomed and _zoom() > 2.5)
+	var glass := fitted() if zoomed else Sight.BARE
+	var close := first or glass != Sight.BARE
 	_body.visible = not close
 	if close:
 		cam.position = position + Vector3.UP * EYE
 		_held.position = turn * Vector3(0.17, -0.16, -0.34) + Vector3.UP * EYE
-		_held.visible = not zoomed or _zoom() < 2.5
+		if glass == Sight.DOT:
+			_held.position = turn * Vector3(0, -DOT_HIGH, -0.34) + Vector3.UP * EYE
+		_held.visible = glass < Sight.ACOG
 	else:
 		var side := Basis(Vector3.UP, yaw)
 		var pivot := position + Vector3.UP * 1.62 + side.x * 0.55
 		var far := 1.7 if zoomed else 2.7
 		for b in lab.baus:
-			far = b.ray(pivot, turn.z, far + 0.2) - 0.2
+			far = b.ray(pivot, turn.z, far + 0.2, true) - 0.2
 		cam.position = pivot + turn.z * maxf(far, 0.2)
 		cam.position.y = maxf(cam.position.y, 0.15)
 		_held.position = side * Vector3(0.27, 1.22, -0.3)
@@ -248,9 +315,12 @@ func _shoot() -> void:
 
 
 func info() -> String:
-	return "Zu Fuß: %s   (1 bis 0 oder Mausrad, %d von %d)\nLinksklick: schießen   Rechtsklick: zielen   V: Ich-Sicht   E: einsteigen\nWASD: laufen, Umschalt: rennen, Leertaste: springen   F: freie Kamera mit Katapult und Co.\nM: Cruise Missile   N: AC-130" % [
-		LabGuns.GUNS[gun].name, gun + 1, LabGuns.GUNS.size()]
+	return "Zu Fuß: %s   (1 bis 0 oder Mausrad, %d von %d)\nLinksklick: schießen   Rechtsklick: zielen%s   V: Ich-Sicht   E: einsteigen\nWASD: laufen, Umschalt: rennen, Leertaste: springen   F: freie Kamera mit Katapult und Co.\nM: Cruise Missile   N: AC-130" % [
+		LabGuns.GUNS[gun].name, gun + 1, LabGuns.GUNS.size(),
+		("   T: Visier (%s)" % SIGHTS[fitted()] + ("   Mausrad beim Zielen: Zoom" if fitted() == Sight.SCOPE else "")) if can_fit() else ""]
 
 
 func sight() -> String:
+	if zoomed and fitted() != Sight.BARE:
+		return ["", "reddot", "acog", "fernrohr"][fitted()]
 	return LabGuns.GUNS[gun].get("sight", "kreuz")

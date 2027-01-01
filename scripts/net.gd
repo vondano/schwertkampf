@@ -314,6 +314,8 @@ func _event(round_number: int, number: int, data: Dictionary) -> void:
 ## Nur bekannte Felder mit vernünftigen Werten, und nur wenn der Absender beteiligt ist.
 const EVENTS := {
 	"deflect": {"a": TYPE_INT, "b": TYPE_INT, "push": TYPE_VECTOR3, "point": TYPE_VECTOR3},
+	"chop": {"a": TYPE_INT, "b": TYPE_INT, "point": TYPE_VECTOR3, "length": TYPE_FLOAT},
+	"shot": {"a": TYPE_INT, "b": TYPE_INT},
 	"bash": {"a": TYPE_INT, "b": TYPE_INT, "push": TYPE_VECTOR3, "opened": TYPE_BOOL},
 	"clash": {"a": TYPE_INT, "b": TYPE_INT, "point": TYPE_VECTOR3, "rel": TYPE_VECTOR3,
 		"push_a": TYPE_VECTOR3, "push_b": TYPE_VECTOR3},

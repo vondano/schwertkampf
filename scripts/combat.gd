@@ -6,6 +6,7 @@ extends RefCounted
 signal clashed(a: Fighter, b: Fighter, point: Vector3, rel: Vector3, push_a: Vector3, push_b: Vector3)
 signal bashed(attacker: Fighter, victim: Fighter, push: Vector3, opened: bool)
 signal deflected(attacker: Fighter, victim: Fighter, push: Vector3, point: Vector3)
+signal chopped(attacker: Fighter, victim: Fighter, point: Vector3, length: float)
 signal hit(attacker: Fighter, victim: Fighter, h: Dictionary)
 
 const STEP_LENGTH := 0.04       ## so weit darf eine Klinge pro Zwischenschritt kommen
@@ -19,6 +20,8 @@ const LIGHT := 3.0              ## bis hier ist es nur ein leichter Schlag
 const BLOCK_SWING := 0.3        ## Wucht von Schlägen aus der Blockhaltung
 const MAX_SHOVE := 20.0         ## mehr zählt nicht, etwa nach einem Sprung im Netz (m/s)
 const STAB_COVER := 0.24        ## so weit um die Waffe herum hält ein Block Stiche ab (m)
+const STUB := 0.25              ## so viel Waffe bleibt mindestens übrig (m)
+const ENERGY_SPEED := 1.5       ## ab hier schneidet die Energieklinge
 const SHOVE := 0.32             ## Stoß durch den Block auf den Körper
 
 
@@ -55,7 +58,7 @@ func resolve(a: Fighter, b: Fighter, dt: float) -> void:
 ## Ein Stich ist nur ein Punkt, der auf einen zukommt. Deshalb zählt der Block hier
 ## breiter: Steht die Waffe ungefähr richtig, lenkt sie die Spitze zur Seite.
 func _deflect(a: Fighter, b: Fighter, t: float) -> bool:
-	if not a.stab or a.reach_aim < 0.5 or a.parried > 0.0 or a.no_damage > 0.2 or b.blocking() < 0.5 or a.skewered:
+	if a.weapon.energy or not a.stab or a.reach_aim < 0.5 or a.parried > 0.0 or a.no_damage > 0.2 or b.blocking() < 0.5 or a.skewered:
 		return false
 	var tip := a.prev_tip.lerp(a.p[Fighter.TIP], t)
 	var blade := (tip - a.prev_grip.lerp(a.p[Fighter.GRIP], t)).normalized()
@@ -131,6 +134,12 @@ func _clash(a: Fighter, b: Fighter, t: float, dt: float) -> bool:
 	var c := Geometry3D.get_closest_points_between_segments(ga, ta, gb, tb)
 	if c[0].distance_to(c[1]) > CLASH_DISTANCE + BLOCK_WIDTH * maxf(a.blocking(), b.blocking()):
 		return false
+	if a.weapon.energy != b.weapon.energy:
+		# Die Energieklinge kürzt die andere Waffe und geht weiter. Nur einen Stummel hält sie im Block auf.
+		if _chop(a, b, c[1], gb) if a.weapon.energy else _chop(b, a, c[0], ga):
+			return false
+		if (a if a.weapon.energy else b).blocking() < 0.5:
+			return false
 	var va := _speed_at(a, c[0].distance_to(ga), dt)
 	var vb := _speed_at(b, c[1].distance_to(gb), dt)
 	var rel := va - vb
@@ -149,6 +158,23 @@ func _clash(a: Fighter, b: Fighter, t: float, dt: float) -> bool:
 	apply_clash(a, b, rel, push_a, push_b)
 	clashed.emit(a, b, (c[0] + c[1]) * 0.5, rel, push_a, push_b)
 	return true
+
+
+## true, wenn von der Waffe etwas abgeschnitten wurde
+func _chop(attacker: Fighter, victim: Fighter, point: Vector3, grip: Vector3) -> bool:
+	var rest := maxf(point.distance_to(grip), STUB)
+	if rest > victim.weapon.length - 0.05:
+		return false
+	apply_chop(victim, rest)
+	chopped.emit(attacker, victim, point, rest)
+	return true
+
+
+static func apply_chop(victim: Fighter, length: float) -> void:
+	var w := victim.weapon.to_array()
+	w[0] = length
+	victim.set_weapon(Weapon.from_array(w))
+	victim.no_damage = maxf(victim.no_damage, 0.25)
 
 
 ## Wirkung einer Parade, läuft bei allen Spielern gleich.
@@ -198,7 +224,9 @@ func _cut(attacker: Fighter, victim: Fighter, t: float, dt: float) -> bool:
 		return false
 	# Derselbe Schwung zählt nur dann noch einmal, wenn er deutlich stärker wird.
 	var before: float = attacker.locks[victim.id][1] if attacker.locks.has(victim.id) else 0.0
-	if before > LIGHT * 2.0:
+	if before > LIGHT * 2.0 and not w.energy:
+		return false
+	if w.energy and attacker.blocking() > 0.5:
 		return false
 	var grip := attacker.prev_grip.lerp(attacker.p[Fighter.GRIP], t)
 	var tip := attacker.prev_tip.lerp(attacker.p[Fighter.TIP], t)
@@ -223,8 +251,15 @@ func _cut(attacker: Fighter, victim: Fighter, t: float, dt: float) -> bool:
 			if attacker.reach_aim > 0.5:
 				continue
 		var speed := cut.length()
-		if speed < maxf(TOUCH_SPEED, box[6]):
+		if speed < (ENERGY_SPEED if w.energy else maxf(TOUCH_SPEED, box[6])):
 			continue
+		if w.energy:
+			var e := {"point": c[1], "damage": 80.0, "impulse": cut.limit_length(8.0) * 0.4, "zone": box[4], "bone": bone,
+				"power": 99.0, "sever": true, "t": 0.4 if bone == Fighter.NECK else clampf(from.distance_to(c[1]) / from.distance_to(to), 0.0, 1.0),
+				"force": 99.0, "pierce": false}
+			apply_hit(attacker, victim, e)
+			hit.emit(attacker, victim, e)
+			return true
 		var raw := strength(speed, w) * attacker.carry
 		if attacker.blocking() > 0.02:
 			raw *= BLOCK_SWING
@@ -233,7 +268,8 @@ func _cut(attacker: Fighter, victim: Fighter, t: float, dt: float) -> bool:
 		var force := raw
 		raw -= before
 		var power := raw * w.sharp if w.sharp >= Weapon.CAN_CUT and raw > LIGHT else 0.0
-		var damage: float = raw * box[3]
+		power *= Fighter.ARMOR[victim.armor]
+		var damage: float = raw * box[3] * Fighter.ARMOR[victim.armor]
 		var h := {
 			"point": c[1], "damage": damage, "impulse": cut * sqrt(w.impact) * w.knock, "zone": box[4],
 			"bone": bone, "power": power, "sever": power > 0.0 and victim.would_sever(bone, power, damage),
@@ -290,7 +326,9 @@ func _stab(attacker: Fighter, victim: Fighter, box: Array, grip: Vector3, tip: V
 	if speed < 5.0 and attacker.reach_aim - attacker.thrust > 0.4:
 		return {}
 	var pointed := 1.0 if w.sharp >= Weapon.CAN_CUT else 0.35
-	var damage: float = ((speed - STAB_MIN_SPEED) * STAB_DAMAGE * sqrt(w.impact) * pointed + 3.0) * box[3] * attacker.carry
+	var damage: float = ((speed - STAB_MIN_SPEED) * STAB_DAMAGE * sqrt(w.impact) * pointed + 3.0) * box[3] * attacker.carry * Fighter.ARMOR[victim.armor]
+	if w.energy:
+		damage = maxf(damage, 120.0)
 	# Scharfe Spitzen dringen ein, statt den Gegner wegzustoßen.
 	var pierce := w.sharp >= Weapon.CAN_CUT and damage > 6.0
 	return {"point": c[1], "damage": damage, "impulse": blade * speed * (0.15 if pierce else 1.2), "zone": box[4],
@@ -368,7 +406,7 @@ func _cut_corpse(attacker: Fighter, victim: Fighter, dt: float) -> void:
 
 ## Wirkung eines Treffers, läuft bei allen Spielern gleich.
 static func apply_hit(attacker: Fighter, victim: Fighter, h: Dictionary) -> void:
-	if attacker:
+	if attacker and h.zone != "Schrot":
 		attacker.locks[victim.id] = [0.35, h.force]
 		if h.zone != "Leiche" and not h.pierce:
 			# Scharfe Klingen gehen fast ungebremst durch, stumpfe bleiben hängen.

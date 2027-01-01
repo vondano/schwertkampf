@@ -67,16 +67,16 @@ func query(where: Vector3, radius: float) -> Array:
 
 
 ## Stein an diesem Punkt oder -1
-func solid(where: Vector3) -> int:
+func solid(where: Vector3, through_gate := false) -> int:
 	var local := where - at
 	for i: int in plan.grid.get(Vector3i((local / LabPlan.CELL).floor()), PackedInt32Array()):
-		if alive[i] and plan.distance(i, local) <= 0.0:
+		if alive[i] and plan.distance(i, local) <= 0.0 and not (through_gate and plan.gate.has(i)):
 			return i
 	return -1
 
 
 ## Wie weit ein Strahl kommt, bevor er auf einen Stein trifft
-func ray(from: Vector3, way: Vector3, far: float) -> float:
+func ray(from: Vector3, way: Vector3, far: float, through_gate := false) -> float:
 	var local := from - at
 	var enter: Variant = plan.box.grow(0.05).intersects_ray(local, way)
 	if left == 0 or (enter == null and not plan.box.has_point(local)):
@@ -86,7 +86,7 @@ func ray(from: Vector3, way: Vector3, far: float) -> float:
 	var end := minf(far, t + plan.box.size.length())
 	var room := plan.box.grow(0.3)
 	while t < end and room.has_point(local + way * t):
-		if solid(from + way * t) >= 0:
+		if solid(from + way * t, through_gate) >= 0:
 			return t
 		t += 0.12
 	return far

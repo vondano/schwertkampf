@@ -49,6 +49,8 @@ func _ready() -> void:
 	_sounds["thud"] = _make(0.22, func(t: float) -> float:
 		var boom := sin(TAU * (95.0 - 150.0 * t) * t) * 0.8 * exp(-t * 20.0)
 		return boom + randf_range(-0.6, 0.6) * exp(-t * 45.0))
+	_sounds["shot"] = _make(0.5, func(t: float) -> float:
+		return randf_range(-1, 1) * exp(-t * 14.0) + sin(TAU * 110.0 * exp(-t * 7.0) * t) * exp(-t * 9.0))
 
 
 func _make(length: float, wave: Callable) -> AudioStreamWAV:

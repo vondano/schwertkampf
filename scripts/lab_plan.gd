@@ -24,6 +24,7 @@ var costs: Array[PackedByteArray] = []  ## 0 = Nachbar liegt obendrauf, 1 = dane
 var grid := {}                          ## Rasterzelle -> Nummern
 var box := AABB()
 var spots := PackedVector3Array()       ## Plätze für Gegner drin und obendrauf
+var gate := {}                          ## Bretter der Tore: Spieler gehen hindurch, Gegner nicht
 var row_height := 0.3
 var reach := 4          ## so viele Steine weit trägt sich ein Überhang
 var weak := 0.0         ## fällt eine Reihe unter diesen Anteil, stürzt alles darüber ein
@@ -123,6 +124,7 @@ func _castle(long := 30.0, gates := [15.0]) -> void:
 		if i % 2 == 0:
 			_add(Vector3(-long / 2 + 0.6 + i * 1.2, H + 0.9, 1.0), Vector3(1.0, 0.6, 0.4), GREY)
 	for i in 6 * gates.size():
+		gate[pos.size()] = true
 		_add(Vector3(gates[i / 6] - long / 2 - 1.5 + i % 6 * 0.6, 1.79, 0.3), Vector3(0.58, 3.58, 0.18), WOOD)
 	for i in roundi(long / 1.2) - 1:
 		spots.append(_base * Vector3(-long / 2 + 1.2 + i * 1.2, H, 0.2 if i % 2 else -0.6))

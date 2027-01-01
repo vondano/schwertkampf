@@ -16,7 +16,7 @@ const GUNS := [
 		"form": [[Vector3(0.08, 0.11, 0.65), Vector3(0, 0.02, -0.2), IRON], [Vector3(0.04, 0.04, 0.5), Vector3(0, 0.04, -0.75), IRON], [Vector3(0.16, 0.16, 0.14), Vector3(-0.1, -0.1, -0.2), Color(0.2, 0.24, 0.13)]]},
 	{"name": "Schrotflinte", "kind": "ray", "rate": 1.4, "pellets": 11, "force": 14.0, "near": 11.0, "rip": 0.9, "chip": 0.45, "spread": 0.05, "sound": ["shot", 1.0, 0.65], "sight": "schrot",
 		"form": [[Vector3(0.05, 0.05, 0.75), Vector3(0, 0.03, -0.35), IRON], [Vector3(0.06, 0.05, 0.22), Vector3(0, -0.02, -0.4), WOOD], [Vector3(0.05, 0.1, 0.3), Vector3(0, -0.02, 0.15), WOOD]]},
-	{"name": "Scharfschützengewehr", "kind": "ray", "rate": 1.0, "force": 10.0, "rip": 0.5, "chip": 0.9, "spread": 0.0, "pierce": 5, "zoom": 6.0, "sound": ["shot", 1.0, 0.75],
+	{"name": "Scharfschützengewehr", "kind": "ray", "rate": 1.0, "force": 10.0, "rip": 0.5, "chip": 0.9, "spread": 0.0, "pierce": 5, "sound": ["shot", 1.0, 0.75],
 		"form": [[Vector3(0.05, 0.08, 0.7), Vector3(0, 0.02, -0.2), Color(0.2, 0.24, 0.13)], [Vector3(0.025, 0.025, 0.6), Vector3(0, 0.03, -0.8), IRON], [Vector3(0.05, 0.05, 0.28), Vector3(0, 0.11, -0.15), IRON]]},
 	{"name": "Muskete", "kind": "ray", "rate": 0.4, "force": 14.0, "rip": 0.7, "chip": 0.9, "spread": 0.02, "pierce": 2, "smoke": true, "sound": ["shot", 1.0, 0.5],
 		"form": [[Vector3(0.035, 0.035, 1.15), Vector3(0, 0.04, -0.5), IRON], [Vector3(0.05, 0.05, 1.0), Vector3(0, 0, -0.35), WOOD], [Vector3(0.05, 0.12, 0.3), Vector3(0, -0.04, 0.2), WOOD]]},
@@ -32,7 +32,7 @@ const GUNS := [
 		"form": [[Vector3(0.13, 0.13, 1.2), Vector3(0, 0.2, -0.2), Color(0.2, 0.24, 0.13)], [Vector3(0.18, 0.18, 0.12), Vector3(0, 0.2, 0.42), IRON]]},
 	{"name": "Flammenwerfer", "kind": "flame", "rate": 20.0, "auto": true, "range": 15.0, "sound": ["fauch", 0.35, 0.7],
 		"form": [[Vector3(0.06, 0.06, 0.8), Vector3(0, 0.02, -0.35), IRON], [Vector3(0.16, 0.34, 0.14), Vector3(-0.05, -0.05, 0.3), Color(0.5, 0.12, 0.05)]]},
-	{"name": "Railgun", "kind": "ray", "rate": 0.8, "force": 18.0, "rip": 0.8, "chip": 1.0, "spread": 0.0, "pierce": 60, "bore": 9.0, "zoom": 3.0, "beam": true, "sound": ["zap", 1.0, 1.0],
+	{"name": "Railgun", "kind": "ray", "rate": 0.8, "force": 18.0, "rip": 0.8, "chip": 1.0, "spread": 0.0, "pierce": 60, "bore": 9.0, "beam": true, "sound": ["zap", 1.0, 1.0],
 		"form": [[Vector3(0.04, 0.1, 1.0), Vector3(-0.05, 0.03, -0.35), Color(0.75, 0.78, 0.82)], [Vector3(0.04, 0.1, 1.0), Vector3(0.05, 0.03, -0.35), Color(0.75, 0.78, 0.82)], [Vector3(0.03, 0.04, 0.9), Vector3(0, 0.03, -0.35), Color(0.2, 0.75, 1.0)]]}]
 const STUCK := 40
 
@@ -163,6 +163,8 @@ func launch(spec: Dictionary, from: Vector3, vel: Vector3) -> Shot:
 	s.pos = from
 	s.vel = vel
 	s.pierce = spec.get("pierce", 1)
+	if spec.sort in ["bombe", "moerser"]:
+		s.life = 30.0
 	s.node = _model(spec.sort)
 	lab.add_child(s.node)
 	_place(s)
@@ -182,6 +184,8 @@ func _model(sort: String) -> Node3D:
 			p.block(root, Vector3(0.06, 0.02, 0.24), Vector3(0, 0, 0), Color(0.7, 0.73, 0.78))
 		"granate":
 			p.block(root, Vector3(0.1, 0.1, 0.16), Vector3.ZERO, IRON)
+		"moerser":
+			p.tube(root, 0.28, 0.9, Vector3.ZERO, IRON, 0.08)
 		"bombe":
 			p.tube(root, 0.22, 1.5, Vector3.ZERO, Color(0.2, 0.24, 0.13), 0.05)
 			p.block(root, Vector3(0.6, 0.03, 0.3), Vector3(0, 0, 0.7), IRON)

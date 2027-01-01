@@ -24,7 +24,7 @@ void vertex() {
 		vec3 n = NORMAL;
 		v = around(around(v, vec3(0.0, 1.0, 0.0), yaw), spin, a) + c;
 		n = around(around(n, vec3(0.0, 1.0, 0.0), yaw), spin, a);
-		v.y = max(v.y, 0.01);
+		v.y = max(v.y, 0.01 + ground_at(c.xz));
 		VERTEX = (VIEW_MATRIX * vec4(v, 1.0)).xyz;
 		NORMAL = normalize(mat3(VIEW_MATRIX) * n);
 	}

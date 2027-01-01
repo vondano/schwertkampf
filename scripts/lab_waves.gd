@@ -18,8 +18,13 @@ var _flag: Node3D
 var _hack := 0.0
 
 
+## Mit welcher Welle es losgeht
+func first() -> int:
+	return lab.link.menu.entry("verteidigung") if lab.link else int(lab.opt.wave)
+
+
 func reset() -> void:
-	number = 0
+	number = first() - 1
 	life = 100.0
 	lost = false
 	_wait = PAUSE

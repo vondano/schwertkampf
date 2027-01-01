@@ -58,7 +58,7 @@ func tick(now: float, dt: float) -> Array:
 		var k := _left[n]
 		var i: int = which[k]
 		var off := plan.pos[i] - _mid
-		if y + up.dot(off) < 0.2:
+		if y + up.dot(off) < _home.y - _mid.y + 0.2:
 			hits.append([node.position + node.basis * off, i])
 			node.multimesh.set_instance_transform(k, LabBau.HIDDEN)
 			_left[n] = _left[-1]

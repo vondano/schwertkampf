@@ -35,6 +35,7 @@ func layout(n: int) -> void:
 
 
 func _run() -> void:
+	Settings.persist = false
 	# Ein eigenes Level des Spielers darf der Test nicht überschreiben.
 	var old := FileAccess.get_file_as_string(LabEditor.FILE) if FileAccess.file_exists(LabEditor.FILE) else ""
 	lab = load("res://lab.tscn").instantiate()

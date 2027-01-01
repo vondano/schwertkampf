@@ -1,7 +1,7 @@
 extends SceneTree
 ## Ein Teilnehmer für den Test der Koop-Modi, gestartet von tests/moditest.py.
 ## Argumente: rolle=host|client modus=arena|verteidigung|belagerung|heli sekunden=N port=N (host) adresse=IP:PORT (client),
-## dazu Schalter für einzelne Prüfungen: stark, wechsel=MODUS, verlust, tausch, zuschauer
+## dazu Schalter für einzelne Prüfungen: stark, wechsel=MODUS, treffer, tausch, einstieg=STUFE, zuschauer
 ## Jeder spielt von selbst: kämpft, schießt, wirft oder fliegt und schreibt auf, was er sieht.
 
 var opt := {"rolle": "host", "adresse": "127.0.0.1", "sekunden": "20", "modus": "arena"}
@@ -23,6 +23,7 @@ func _run() -> void:
 	main.net.closed.connect(func(why: String) -> void: print("GESCHLOSSEN ", why))
 	if opt.rolle == "host":
 		main.menu.mode = opt.modus
+		main.menu.starts[opt.modus] = int(opt.get("einstieg", 1))
 		main.port = int(opt.get("port", Net.PORT))
 		main.play_host()
 	else:
@@ -66,8 +67,8 @@ func _look() -> Dictionary:
 		if lab.mission:
 			var m := lab.mission
 			out.merge({"stufe": m.stage, "ende": m.over, "haeuser": m.left, "pilot": m.pilot, "schuetze": m.heli().gunner,
-				"heli": [m.heli().position.x, m.heli().position.y, m.heli().position.z], "kaputt": m.broken.size(),
-				"katapulte": m._engines.filter(func(e: Dictionary) -> bool: return e.alive).size(), "zustand": m.health.values()})
+				"heli": [m.heli().position.x, m.heli().position.y, m.heli().position.z], "treffer": m.hits.values().map(func(h: Array) -> int: return h[0] + h[1]).reduce(func(a: int, b: int) -> int: return a + b, 0),
+				"wehr": m._foes.filter(func(f: Dictionary) -> bool: return f.alive).size(), "luft": m._flying.size()})
 	else:
 		out.figuren = main.fighters.map(func(f: Fighter) -> Array: return [f.id, f.alive, f.hp, f.weapon.length])
 	return out
@@ -75,12 +76,12 @@ func _look() -> Dictionary:
 
 var _hit := false
 func _play_lab(lab: Lab, step: int) -> void:
-	if opt.has("verlust") and not _hit and lab.mission and lab.koop.mates and lab.mission.clock > 3.0:
-		# Alle Katapulte kaputtmachen: Das muss als Niederlage zählen und neu beginnen.
+	if opt.has("treffer") and not _hit and lab.mission and lab.koop.mates and lab.mission.clock > 3.0:
+		# Jeder wird zweimal getroffen: Das muss bei beiden gezählt werden.
 		_hit = true
-		for k in 4:
+		for k in 2:
 			for id: int in main.net.members:
-				lab.mission._land(lab.mission.place_of(id))
+				lab.mission._land(LabMission.Foe.CATAPULT, lab.mission.place_of(id))
 	if opt.has("zuschauer"):
 		return
 	if lab.opt.defend:
@@ -97,10 +98,11 @@ func _play_lab(lab: Lab, step: int) -> void:
 				lab.throw_stone(best.at, 1.3)
 	elif lab.mission.kind == "belagerung":
 		var c := lab.mission.catapult
-		if c.arm <= 0.0 and lab.mission.repairing(lab.koop.me()) <= 0.0:
+		if c.arm <= 0.0:
+			c.choose(step / 300 % 4)
 			var spots := []
-			for e in lab.mission._engines:
-				if e.alive:
+			for e in lab.mission._foes:
+				if e.node and lab.mission._there(e):
 					spots.append(e.at)
 			for b in lab.baus:
 				if b.left > b.plan.pos.size() * 0.5:
@@ -118,7 +120,7 @@ func _play_lab(lab: Lab, step: int) -> void:
 			h.position = lab.mission.layout.center + Vector3(sin(step * 0.006) * 70.0, 45.0, cos(step * 0.006) * 70.0)
 			h.vel = Vector3(cos(step * 0.006), 0, -sin(step * 0.006)) * 70.0 * 0.36
 			h.grounded = false
-		if step % 20 == 0:
+		if step % 50 == 0:
 			for b in lab.baus:
 				if b.left > b.plan.pos.size() * 0.5:
 					lab.guns.launch({"sort": "rakete", "drop": 0.0, "radius": 6.0, "power": 1.0}, h.position + Vector3.DOWN * 2.0, (b.at + Vector3.UP * 2.5 - h.position).normalized() * 90.0)

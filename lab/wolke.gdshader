@@ -29,7 +29,7 @@ void vertex() {
 	} else {
 		float way = (1.0 - exp(-t * 2.8)) / 2.8;
 		vec3 p = d[3].xyz + d[0].xyz * way + vec3(0.0, d[2].z * t, 0.0);
-		p.y = max(p.y, d[1].z * 0.25);
+		p.y = max(p.y, d[1].z * 0.25 + ground_at(p.xz));
 		float size = d[1].z * (kind > 0.5 ? 0.45 + 0.75 * sqrt(age) : 0.5 + 0.9 * sqrt(age));
 		float a = seed * 6.28 + (seed - 0.5) * t;
 		vec2 corner = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * VERTEX.xy;
