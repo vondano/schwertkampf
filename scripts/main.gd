@@ -42,6 +42,12 @@ var _event_number := 0          ## nur Mitspieler: eigene Ereignisse
 var _ticks := 0
 var _shake := 0.0
 var _host_info := ""
+var port := Net.PORT            ## nur Tests nehmen einen anderen
+
+var mode := "kampf"             ## siehe Menu.MODES
+var stage := 0                  ## Arena: laufende Runde
+var lab: Lab                    ## läuft gerade ein Labor-Modus, dann hier
+var _surroundings: Node         ## Himmel des Kampfs, solange das Labor läuft
 
 @onready var camera: Camera3D = $Camera
 @onready var ground: MeshInstance3D = $Ground
@@ -71,6 +77,7 @@ func _ready() -> void:
 	menu.join.connect(play_join)
 	menu.resume.connect(_resume)
 	menu.leave.connect(to_menu)
+	menu.switch.connect(start_mode)
 	menu.lab.connect(func() -> void: get_tree().change_scene_to_file("res://lab.tscn"))
 	camera.position = Vector3(1.2, 2.4, 5)
 	camera.look_at(Vector3(0, 1, 0))
@@ -81,14 +88,71 @@ func _ready() -> void:
 
 func to_menu(message := "") -> void:
 	net.close()
-	playing = false
-	round_number += 1           # laufende Rundentimer ungültig machen
-	_clear_fighters()
+	_leave_fight()
+	_close_lab()
 	sfx.clear_stains()
 	panel.hide()
 	_set_hud(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main(message)
+
+
+func _leave_fight() -> void:
+	playing = false
+	round_number += 1           # laufende Rundentimer ungültig machen
+	_clear_fighters()
+
+
+## Host: Modus starten oder wechseln, auch mitten im Koop
+func start_mode(which: String) -> void:
+	_leave_fight()
+	_close_lab()
+	mode = which
+	menu.mode = which
+	net.send_mode(mode)
+	if Arena.in_fight(mode):
+		start_round()
+		_enter_game()
+	else:
+		_open_lab()
+		lab.koop.begin()
+
+
+## Mitspieler: Der Host hat den Modus gewählt. Der Inhalt kommt gleich danach.
+func load_mode(which: String) -> void:
+	_leave_fight()
+	_close_lab()
+	if not Menu.MODES.has(which):
+		return
+	mode = which
+	if not Arena.in_fight(mode):
+		_open_lab()
+
+
+func _open_lab() -> void:
+	menu.hide()
+	panel.hide()
+	_set_hud(false)
+	sfx.clear_stains()
+	ground.hide()
+	$Sun.hide()
+	_surroundings = $WorldEnvironment
+	remove_child(_surroundings)
+	lab = load("res://lab.tscn").instantiate()
+	lab.link = self
+	add_child(lab)
+
+
+func _close_lab() -> void:
+	if lab == null:
+		return
+	remove_child(lab)
+	lab.queue_free()
+	lab = null
+	add_child(_surroundings)
+	ground.show()
+	$Sun.show()
+	camera.make_current()
 
 
 func play_solo() -> void:
@@ -98,7 +162,7 @@ func play_solo() -> void:
 
 
 func play_host() -> void:
-	var why := net.host()
+	var why := net.host(port)
 	if why:
 		menu.show_main(why)
 		return
@@ -123,8 +187,7 @@ func _begin_as_host() -> void:
 	_slots = {1: 0}
 	_weapons.clear()
 	_acks.clear()
-	start_round()
-	_enter_game()
+	start_mode(menu.mode)
 
 
 func _enter_game() -> void:
@@ -157,6 +220,13 @@ func start_round() -> void:
 	$HUD/Message.text = ""
 	for id: int in _slots:
 		spawn_entry(_player_entry(id))
+	if mode == "arena":
+		stage = 1
+		_spawn_wave(Vector3(0, 0, -5), PI)
+		net.send_round(round_number, wins, losses, _roster())
+		_announce("Runde 1")
+		_snap_camera()
+		return
 	var count := mini(_slots.size() * Settings.value("anzahl"), MAX_ENEMIES)
 	var health: float = Settings.value("leben")
 	for i in count:
@@ -169,6 +239,73 @@ func start_round() -> void:
 		_next_enemy_id -= 1
 	net.send_round(round_number, wins, losses, _roster())
 	_snap_camera()
+
+
+## Arena: die Gegner der laufenden Runde in Reihen aufstellen. Liefert ihre Einträge.
+func _spawn_wave(at: Vector3, facing: float) -> Array:
+	var out := []
+	var count := mini(Arena.count(stage, _slots.size()), MAX_ENEMIES)
+	var health := Arena.health(stage)
+	var turned := Basis(Vector3.UP, facing)
+	for i in count:
+		var row := i / 6
+		var in_row := mini(count - row * 6, 6)
+		var spot := Vector3((i % 6 - (in_row - 1) * 0.5) * 1.6 + randf_range(-0.2, 0.2), 0, row * 1.5 + randf_range(-0.2, 0.2))
+		out.append([_next_enemy_id, at + turned * spot, facing, 1, ENEMY_COLOR, health, Arena.weapon(stage), {}, health])
+		_next_enemy_id -= 1
+		spawn_entry(out[-1])
+	return out
+
+
+## Arena: Die nächste Runde beginnt dort, wo man gerade steht. Gefallene sind wieder dabei.
+func _next_stage() -> void:
+	stage += 1
+	var mid := Vector3.ZERO
+	var standing := 0
+	for f: Fighter in fighters.duplicate():
+		if f.id < 0:
+			remove_fighter(f.id)
+			net.send_despawn(f.id)
+		elif f.alive:
+			mid += f.pos
+			standing += 1
+	mid /= maxf(standing, 1.0)
+	for id: int in _slots:
+		var f := fighter(id)
+		if f and f.alive:
+			heal(id, minf(f.hp + Arena.HEAL, f.max_hp))
+			net.send_heal(id, f.hp)
+			continue
+		remove_fighter(id)
+		net.send_despawn(id)
+		var entry := _player_entry(id)
+		entry[1] += mid
+		spawn_entry(entry)
+		net.send_spawn(entry, 0)
+	_round_over = false
+	var facing := player.yaw + PI if player else PI
+	for entry: Array in _spawn_wave(mid + Basis(Vector3.UP, facing) * Vector3(0, 0, 8), facing):
+		net.send_spawn(entry, 0)
+	_announce("Runde %d" % stage)
+
+
+func _announce(text: String) -> void:
+	show_stage(stage, text)
+	net.send_stage(stage, text)
+
+
+func show_stage(number: int, text: String) -> void:
+	stage = number
+	$HUD/Message.text = text
+	await get_tree().create_timer(2.0).timeout
+	if $HUD/Message.text == text:
+		$HUD/Message.text = ""
+
+
+func heal(id: int, hp: float) -> void:
+	var f := fighter(id)
+	if f and f.alive:
+		f.hp = clampf(hp, 1.0, f.max_hp)
 
 
 func _player_entry(id: int) -> Array:
@@ -192,6 +329,10 @@ func player_joined(id: int) -> void:
 	while slot in _slots.values():
 		slot += 1
 	_slots[id] = slot
+	net.send_mode(mode, id)
+	if lab:
+		lab.koop.joined(id)
+		return
 	var entry := _player_entry(id)
 	if player:
 		# Neben dem Host einsteigen, falls der Kampf weitergewandert ist
@@ -199,12 +340,17 @@ func player_joined(id: int) -> void:
 	spawn_entry(entry)
 	net.send_spawn(entry, id)
 	net.send_round(round_number, wins, losses, _roster(), id)
+	if mode == "arena":
+		net.send_stage(stage, "Runde %d" % stage, id)
 
 
 func player_left(id: int) -> void:
 	_slots.erase(id)
 	_weapons.erase(id)
 	_acks.erase(id)
+	if lab:
+		lab.koop.left(id)
+		return
 	remove_fighter(id)
 	net.send_despawn(id)
 	_check_round_end()
@@ -221,6 +367,17 @@ func _check_round_end() -> void:
 		return
 	_round_over = true
 	var won: bool = alive[1] == 0
+	if mode == "arena":
+		_announce("Runde %d geschafft!" % stage if won else "Besiegt in Runde %d. Gleich geht es von vorn los." % stage)
+		var running := round_number
+		await get_tree().create_timer(3.0 if won else RESPAWN_TIME).timeout
+		if running != round_number:
+			return
+		if won and _slots.keys().any(func(id: int) -> bool: return fighter(id) != null and fighter(id).alive):
+			_next_stage()
+		else:
+			start_round()
+		return
 	if won:
 		wins += 1
 	else:
@@ -255,6 +412,8 @@ func spawn_entry(e: Array) -> void:
 	elif f.id < 0 and net.is_host():
 		var ai := AiBrain.new()
 		ai.passive = Settings.value("passiv")
+		if mode == "arena":
+			ai.skill = Arena.skill(stage)
 		f.brain = ai
 	else:
 		f.remote = true
@@ -456,7 +615,7 @@ func _choose_weapon(w: Weapon) -> void:
 		player.set_weapon(w)
 	if net.is_host():
 		net.send_weapon(1, w.to_array())
-		if Settings.value("gegnerwaffe") == 4:
+		if Settings.value("gegnerwaffe") == 4 and mode != "arena":
 			_arm_enemies()
 	else:
 		net.send_my_weapon(w.to_array())
@@ -469,7 +628,7 @@ func _on_setting(key: String) -> void:
 		_choose_weapon(Settings.weapon())
 	if all or key in ["anzahl", "leben"]:
 		_new_round = true
-	if all or key == "gegnerwaffe":
+	if (all or key == "gegnerwaffe") and mode != "arena":
 		_arm_enemies()
 	if all or key == "passiv":
 		for f in fighters:
@@ -676,8 +835,9 @@ func _update_hud() -> void:
 	for f in fighters:
 		if f.alive and f.team == 1:
 			left += 1
-	var text := "Siege %d : %d Niederlagen   Gegner: %d\nMaus: Waffe führen   Linksklick: %s   WASD: laufen\nRechtsklick: Haltung wechseln (%s)\nMausrad: Ziel wechseln   Mittlere Taste halten: umsehen\nQ: Anvisieren (%s)   1-4: Waffe   Tab: Einstellungen\nF11: Vollbild   Esc: Menü" % [
-		wins, losses, left, "Wegstoßen" if player_brain.blocking else "Stich", "Block" if player_brain.blocking else "Angriff", "an" if lock_on else "aus"]
+	var text := "Arena, Runde %d   Gegner: %d" % [stage, left] if mode == "arena" else "Siege %d : %d Niederlagen   Gegner: %d" % [wins, losses, left]
+	text += "\nMaus: Waffe führen   Linksklick: %s   WASD: laufen\nRechtsklick: Haltung wechseln (%s)\nMausrad: Ziel wechseln   Mittlere Taste halten: umsehen\nQ: Anvisieren (%s)   1-4: Waffe   Tab: Einstellungen\nF11: Vollbild   Esc: Menü" % [
+		"Wegstoßen" if player_brain.blocking else "Stich", "Block" if player_brain.blocking else "Angriff", "an" if lock_on else "aus"]
 	if net.is_host():
 		text += "   R: neu starten"
 	if Settings.value("fps"):
@@ -726,7 +886,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_resume()
 				else:
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-					menu.show_pause(_host_info)
+					menu.show_pause(_host_info, net.is_host())
 			KEY_TAB:
 				if panel.visible:
 					_resume()

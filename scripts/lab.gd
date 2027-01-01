@@ -2,7 +2,8 @@ class_name Lab
 extends Node3D
 ## Zerstörungslabor: große Gegnergruppen und verschiedene Dinge, die in sie einschlagen.
 ## Gesteuert wird immer genau ein LabControl: Figur, Fahrzeug, Killstreak oder Editor.
-## Eigene Szene ohne Kampf und ohne Koop, zum Ausprobieren von Mengen und Effekten.
+## Als eigene Szene der Sandkasten für einen allein. Startet main.gd sie als Modus,
+## ist link gesetzt: Dann gleicht koop alles mit den Mitspielern ab, mission regelt den Ablauf.
 ##
 ## Sparsam durch drei Regeln:
 ## - Gegner stehen in Gruppen, bewegt wird nur die Gruppe, den Rest macht die Grafikkarte.
@@ -48,6 +49,9 @@ const GREY_DUST := Color(0.4, 0.37, 0.32)
 const MORTAR := Color(0.5, 0.45, 0.37, 0.55)
 
 class Group extends RefCounted:
+	var id := 0                 ## auf allen PCs gleich
+	var goal_at := Vector3.ZERO ## Mitspieler: wo sie beim Host steht
+	var goes := false           ## Mitspieler: läuft sie beim Host gerade
 	var node: MultiMeshInstance3D
 	var at := Vector3.ZERO
 	var radius := 1.0
@@ -66,6 +70,8 @@ class Stone extends RefCounted:
 	var landed := false
 	var time := 0.0
 	var spray := 0.0
+	var id := 0
+	var owner := 0              ## 0 = eigener, sonst der Mitspieler, der ihn geworfen hat
 
 ## Einstellungen: [Schlüssel, Beschriftung, Standard, [min, max, Schritt]], leere Liste = Schalter
 const DEFS := [
@@ -80,6 +86,11 @@ const DEFS := [
 	["shadows", "Schatten", true, []]]
 
 var opt := {"layout": WIDE}
+var link: Node                  ## main.gd, leer im Sandkasten
+var koop: LabKoop               ## nur mit link
+var mission: LabMission         ## nur bei Belagerung und Helikopter-Mission
+var _next_group := 0
+var _next_stone := 0
 var who: LabControl             ## was gerade gesteuert wird, leer = freie Kamera
 var player := LabPlayer.new()
 var guns := LabGuns.new()
@@ -156,6 +167,13 @@ func _ready() -> void:
 	_figure = LabMeshes.figure()
 	_build_world()
 	_build_sounds()
+	if link:
+		koop = LabKoop.new(self, link.net)
+		opt.layout = FORT
+		if link.mode == "verteidigung":
+			opt.defend = true
+		else:
+			mission = LabMission.new(self, link.mode)
 	_build_hud()
 	guns.lab = self
 	waves.lab = self
@@ -168,9 +186,10 @@ func _ready() -> void:
 		add_child(craft)
 		craft.setup(self)
 		crafts.append(craft)
-	who = player
 	who_ready = true
-	restart()
+	if link == null:
+		who = player
+		restart()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -255,8 +274,7 @@ func _plain(mm: MultiMesh, mesh: Mesh, capacity: int, mat: Material, shadows: bo
 	return node
 
 
-## Alles neu aufstellen
-func restart() -> void:
+func _clear() -> void:
 	for g in groups:
 		g.node.queue_free()
 	groups.clear()
@@ -279,9 +297,35 @@ func restart() -> void:
 	kills = 0
 	lifts.clear()
 	guns.clear()
+	alive = 0
+
+
+func _to_start() -> void:
 	for c in crafts:
 		c.park()
 	player.place(Vector3(0, 0, 13), 0.0)
+
+
+func raise(what: Variant, at: Vector3) -> LabBau:
+	var bau := LabBau.new(what if what is LabPlan else LabPlan.of(what), at, _cube, _masonry)
+	add_child(bau.node)
+	baus.append(bau)
+	return bau
+
+
+## Alles neu aufstellen. Im Koop macht das nur der Host, die anderen bekommen es geschickt.
+func restart() -> void:
+	if koop and not koop.host():
+		return
+	_clear()
+	if mission:
+		mission.build()
+		waves.reset()
+		_show_shadows()
+		koop.publish()
+		mission.settle()
+		return
+	_to_start()
 	alive = 0 if opt.defend else int(opt.count)
 	var level: Array = editor.places() if opt.layout == OWN else PLACES[opt.layout]
 	if opt.layout == OWN:
@@ -289,10 +333,7 @@ func restart() -> void:
 	var size := int(opt["size"])
 	var left := alive
 	for place: Array in level:
-		var plan: LabPlan = place[0] if place[0] is LabPlan else LabPlan.of(place[0])
-		var bau := LabBau.new(plan, place[1], _cube, _masonry)
-		add_child(bau.node)
-		baus.append(bau)
+		var bau := raise(place[0], place[1])
 		var count := mini(bau.plan.spots.size(), left / 2)
 		if count > 0:
 			var crew := _group(bau.at, bau.plan.spots.slice(0, count))
@@ -336,6 +377,10 @@ func restart() -> void:
 			alive += size
 	waves.reset()
 	_show_shadows()
+	if koop:
+		koop.publish()
+		take(player)
+		return
 	camera.position = Vector3(0, 6.5, 13.0) if baus else Vector3(0, 4.5, 9.0)
 	_yaw = 0.0
 	_pitch = -0.22 if baus else -0.28
@@ -365,7 +410,10 @@ func _taken(at: Vector3, size: Vector2) -> bool:
 
 func _group(at: Vector3, spots: PackedVector3Array) -> Group:
 	var g := Group.new()
+	g.id = _next_group
+	_next_group = (_next_group + 1) % 65536
 	g.at = at
+	g.goal_at = at
 	g.pos = spots
 	g.left = spots.size()
 	var mm := MultiMesh.new()
@@ -394,7 +442,7 @@ func _group(at: Vector3, spots: PackedVector3Array) -> Group:
 # --- Ablauf ------------------------------------------------------------------
 
 func _physics_process(dt: float) -> void:
-	if _panel.visible:
+	if _panel.visible and koop == null or koop and not koop.ready:
 		return
 	var start := Time.get_ticks_usec()
 	now += dt
@@ -407,6 +455,8 @@ func _physics_process(dt: float) -> void:
 	_tick_shots()
 	guns.tick(dt)
 	waves.tick(dt)
+	if mission:
+		mission.tick(dt)
 	_tick_stones(dt)
 	_tick_breaks(dt)
 	_tick_support()
@@ -415,6 +465,8 @@ func _physics_process(dt: float) -> void:
 	_tick_waves(dt)
 	_tick_falls()
 	_tick_rags(dt)
+	if koop:
+		koop.tick(dt)
 	step_ms = (Time.get_ticks_usec() - start) / 1000.0
 	worst = maxf(worst, step_ms)
 	_budget(dt)
@@ -443,7 +495,15 @@ func _march(dt: float) -> void:
 		var go: bool = (opt.march or opt.defend) and not g.fixed and way.length() > stop
 		g.stuck = go and _blocked(g, way.normalized())
 		go = go and not g.stuck
-		if go:
+		if koop and not koop.host():
+			# Der Host sagt, wo sie sind. Dazwischen laufen sie hier gleichmäßig weiter.
+			go = g.goes
+			if go:
+				g.goal_at += way.normalized() * g.speed * dt
+				g.walk += dt * g.speed / 1.5
+			g.at = g.at.lerp(g.goal_at, 1.0 - exp(-6.0 * dt))
+			g.node.position = g.at
+		elif go:
 			g.at += way.normalized() * g.speed * dt
 			g.walk += dt * g.speed / 1.5
 			g.node.position = g.at
@@ -495,6 +555,8 @@ func _take(g: Group, i: int) -> Vector3:
 	g.node.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.DOWN * 50.0))
 	if g.left == 0:
 		g.node.hide()
+	if koop:
+		koop.taken(g, i)
 	return g.at + g.pos[i]
 
 
@@ -506,6 +568,8 @@ func _tint() -> Color:
 
 ## Zerfällt zu Staub und ist weg
 func to_dust(at: Vector3, push: Vector3) -> void:
+	if koop:
+		koop.fate(0, push)
 	var life := randf_range(1.6, 2.8)
 	_dust.add(push, Vector3(now, life, randf() * TAU), Vector3.ZERO, at, _tint(), now + life)
 	if randf() < 1.0 - thrift * 0.7:
@@ -514,6 +578,8 @@ func to_dust(at: Vector3, push: Vector3) -> void:
 
 ## Fliegt in Einzelteilen auseinander
 func to_pieces(at: Vector3, push: Vector3) -> void:
+	if koop:
+		koop.fate(1, push)
 	var count := int(lerpf(LabMeshes.LIMBS.size() - 3, 4, thrift))
 	var turn := Basis(Vector3.UP, randf() * TAU)
 	var tint := _tint()
@@ -538,6 +604,8 @@ func to_pieces(at: Vector3, push: Vector3) -> void:
 
 ## Fliegt im Ganzen weg, nah an der Kamera als echter Ragdoll
 func to_body(at: Vector3, push: Vector3) -> void:
+	if koop:
+		koop.fate(2, push)
 	var limit := int(lerpf(RAGS, 8, thrift))
 	if at.distance_to(camera.position) < RAG_RANGE and _rags.size() < limit:
 		var rag := LabRag.new(at, randf() * TAU, push, clampf(push.length() * 0.5, 0.5, 5.0) * (1 if randf() < 0.6 else -1), get_physics_process_delta_time(), _tint())
@@ -551,7 +619,7 @@ func to_body(at: Vector3, push: Vector3) -> void:
 		var tip := fposmod(atan2(-way.x, way.z), TAU) / TAU
 		var end := (PI / 2 + TAU * spins) * (-1.0 if randf() < 0.35 else 1.0)
 		_launch(at, push, randf(), randi_range(0, 255) + minf(tip, 0.999), 0.0, end, _tint())
-	if push.length() > 3.5:
+	if push.length() > 3.5 and not foreign():
 		_falls.append({"time": now + 0.13, "at": at + (push * Vector3(1, 0, 1)).normalized() * 0.9, "push": push * 0.55})
 
 
@@ -602,16 +670,27 @@ func _draw_rag(rag: LabRag, first: int) -> void:
 
 # --- Explosionen -------------------------------------------------------------
 
+## Wird gerade nur nachgespielt, was ein Mitspieler getan hat? Dann richtet es hier nichts an:
+## Wen und was es trifft, rechnet sein PC und schickt es.
+func foreign() -> bool:
+	return koop != null and koop.replay
+
+
 func explode(at: Vector3, radius: float, power: float) -> void:
 	at.y = maxf(at.y, 0.0)
-	var hits := near(at, radius * 1.25)
-	hits.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	_waves.append({"at": at, "radius": radius, "power": power, "way": 0.0, "hits": hits, "next": 0})
-	_crack(at, radius, power)
+	if not foreign():
+		var hits := near(at, radius * 1.25)
+		hits.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		_waves.append({"at": at, "radius": radius, "power": power, "way": 0.0, "hits": hits, "next": 0})
+		_crack(at, radius, power)
+		player.blown(at, radius, power)
+		if koop:
+			koop.note(["E", at, radius, power])
+		if mission:
+			mission.struck(at, radius * 0.7)
 	_stir(at, radius, power)
 	if radius >= 5.0:
 		lifts.append({"at": at, "until": now + 14.0})
-	player.blown(at, radius, power)
 	_show_blast(at, radius)
 
 
@@ -782,24 +861,34 @@ func stain(at: Vector3, radius: float, color: Color) -> void:
 # --- Steine ------------------------------------------------------------------
 
 func throw_stone(target: Vector3, radius: float) -> void:
-	if _stones.size() >= 10:
+	var ahead := (target - camera.position) * Vector3(1, 0, 1)
+	var from := camera.position - ahead.normalized() * 5.0 + Vector3.UP * 1.0
+	var way := target + Vector3.UP * radius - from
+	var time := clampf(way.length() / (24.0 if radius < 1.0 else 19.0), 0.9, 3.0)
+	hurl(from, way / time + Vector3.UP * 4.9 * time, radius)
+
+
+func hurl(from: Vector3, vel: Vector3, radius: float) -> Stone:
+	if _stones.size() >= (10 if koop == null else 24):
 		_stones[0].node.queue_free()
 		_stones.remove_at(0)
 	var s := Stone.new()
 	s.radius = radius
+	s.vel = vel
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
 	mesh.height = radius * 2.0
 	mesh.radial_segments = 9
 	mesh.rings = 5
 	s.node = Parts.node(self, mesh, Parts.paint(Color(0.36, 0.35, 0.33), 0.95))
-	var ahead := (target - camera.position) * Vector3(1, 0, 1)
-	s.node.position = camera.position - ahead.normalized() * 5.0 + Vector3.UP * 1.0
-	var way := target + Vector3.UP * radius - s.node.position
-	var time := clampf(way.length() / (24.0 if radius < 1.0 else 19.0), 0.9, 3.0)
-	s.vel = way / time + Vector3.UP * 4.9 * time
+	s.node.position = from
 	_stones.append(s)
-	sound("thud", camera.position, 0.7, 0.6)
+	sound("thud", from, 0.7, 0.6)
+	if koop and not foreign():
+		_next_stone += 1
+		s.id = _next_stone
+		koop.note(["K", s.id, from, vel, radius])
+	return s
 
 
 func _tick_stones(dt: float) -> void:
@@ -814,6 +903,8 @@ func _tick_stones(dt: float) -> void:
 			s.node.position.y = rest
 			if s.vel.y < -4.0:
 				_impact(s, at, -s.vel.y)
+				if mission and s.owner == 0:
+					mission.struck(at, 4.0)
 			s.vel.y = -s.vel.y * 0.2 if s.vel.y < -2.5 else 0.0
 			var drag := exp(-0.35 * dt) if s.landed else 0.9
 			s.vel.x *= drag
@@ -822,8 +913,11 @@ func _tick_stones(dt: float) -> void:
 		if speed > 0.05:
 			var axis := Vector3.UP.cross(s.vel * Vector3(1, 0, 1)).normalized()
 			s.node.rotate(axis, speed / rest * dt)
-		_ram(s, dt)
-		if speed > 0.8:
+		if s.owner == 0:
+			_ram(s, dt)
+			if mission and speed > 3.0:
+				mission.struck(at, s.radius + 1.5)
+		if speed > 0.8 and s.owner == 0:
 			_mow(s, speed)
 		if s.landed and speed > 3.0 and randf() < 0.25:
 			puff(Vector3(at.x, 0.3, at.z), Vector3.UP, rest * 1.1, 1.2, Color(0.42, 0.36, 0.28, 0.4), 0.2)
@@ -847,6 +941,8 @@ func _impact(s: Stone, at: Vector3, speed: float) -> void:
 	stain(at, s.radius * 1.2, Color(0.12, 0.09, 0.06, 0.0))
 	_shake = maxf(_shake, minf(big * 9.0 / (camera.position.distance_to(at) + 6.0), 1.0))
 	sound("boom", at, clampf(big * 0.6, 0.2, 0.9), 0.62)
+	if s.owner != 0:
+		return
 	# Wer dicht am Einschlag steht, wird umgeworfen.
 	for hit: Array in near(at, s.radius * 2.4):
 		if hit[0] > s.radius + 0.3:
@@ -923,6 +1019,8 @@ func _tick_breaks(dt: float) -> void:
 
 ## Ein Stein verschwindet aus dem Bauwerk und wird zu Staub oder fliegt.
 func _shatter(b: LabBau, i: int, push: Vector3, dust: bool) -> void:
+	if koop:
+		koop.broken(b, i, push, dust)
 	b.remove(i)
 	_unseat(b, i, push * 0.4, 0.0)
 	_debris(b.at + b.plan.pos[i], b.plan.half[i], b.plan.tint[i], push, dust)
@@ -961,6 +1059,9 @@ func _unseat(b: LabBau, i: int, push: Vector3, delay: float) -> void:
 func _tick_drops() -> void:
 	if _drops.is_empty():
 		return
+	if koop and not koop.host():
+		_drops.clear()          # wer herunterfällt, entscheidet der Host
+		return
 	var open: Array[Dictionary] = []
 	for d in _drops:
 		if d.time > now:
@@ -986,6 +1087,15 @@ func follow(b: LabBau, packed: PackedByteArray) -> void:
 
 
 func _collapse(b: LabBau, loose: PackedInt32Array) -> void:
+	# Einstürzen rechnet jeder PC selbst, das muss niemand melden.
+	if koop:
+		koop.quiet = true
+	_bring_down(b, loose)
+	if koop:
+		koop.quiet = false
+
+
+func _bring_down(b: LabBau, loose: PackedInt32Array) -> void:
 	var low := INF
 	for i in loose:
 		low = minf(low, b.plan.pos[i].y)
@@ -1037,7 +1147,7 @@ func _tick_lumps(dt: float) -> void:
 				if randf() < lerpf(0.35, 0.1, thrift):
 					puff(at + Vector3.UP * 0.5, out * 2.4 + Vector3.UP * 0.8, randf_range(2.0, 3.8), randf_range(1.8, 3.6), _dusty(l.plan.tint[n]), 0.25)
 				# Wer darunter steht, wird erschlagen.
-				if k % 3 == 0 and crushed < 6:
+				if k % 3 == 0 and crushed < 6 and (koop == null or koop.host()):
 					crushed += 1
 					for hit: Array in near(at, 0.9).slice(0, 3):
 						var stood := _take(hit[1], hit[2])
@@ -1192,6 +1302,8 @@ func _airborne() -> Dictionary:
 
 ## Ein Geschoss trifft, was trace() gefunden hat. rip = Chance zu zerreißen
 func strike(hit: Dictionary, at: Vector3, push: Vector3, rip: float) -> void:
+	if foreign():
+		return
 	match hit.what:
 		"gegner":
 			var stood := _take(hit.group, hit.who)
@@ -1252,6 +1364,13 @@ func thermal(on: bool) -> void:
 	_sight.queue_redraw()
 
 
+## Meldung des Hosts an alle
+func tell(text: String, seconds := 3.0) -> void:
+	say(text, seconds)
+	if koop:
+		koop.note(["M", text, seconds])
+
+
 func say(text: String, seconds := 3.0) -> void:
 	_say.text = text
 	_say_until = Time.get_ticks_msec() / 1000.0 + seconds
@@ -1300,7 +1419,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed:
 				fire(tool, aim_point(-camera.basis.z))
 		elif event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-			set_slow(not slow)
+			if koop == null:
+				set_slow(not slow)
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			tool = posmod(tool + 1, TOOLS.size()) as Tool
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -1311,6 +1431,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			show_panel(not _panel.visible)
 		elif _panel.visible or (who and who.key(code)):
 			return
+		elif mission or (koop and code in [KEY_B, KEY_X]):
+			# In den Missionen bleibt man an seinem Platz, Umbauen und Zeitlupe gibt es nur allein.
+			match code:
+				KEY_R: restart()
+				KEY_H: _info.visible = not _info.visible
 		elif not who and code >= KEY_1 and code <= KEY_4:
 			tool = (code - KEY_1) as Tool
 		else:
@@ -1357,7 +1482,9 @@ func _process(dt: float) -> void:
 		if light.visible:
 			light.light_energy *= exp(-9.0 * dt)
 			light.visible = light.light_energy > 0.1
-	if _panel.visible:
+	if koop:
+		koop.show(dt)
+	if _panel.visible or (koop and not koop.ready):
 		pass
 	elif who:
 		who.tick(minf(dt, 0.05))
@@ -1385,8 +1512,17 @@ func _key(code: Key) -> float:
 
 
 func _show_info() -> void:
+	if koop and not koop.ready:
+		_info.text = "Warte auf den Host ..."
+		return
 	var top := who.info() if who else "Freie Kamera: %s   (1 bis 4 oder Mausrad)\nLinksklick: auslösen, Gatling gedrückt halten\nWASD: fliegen, Leertaste/Strg: hoch/runter, Umschalt: schneller\nF: zu Fuß" % TOOLS[tool]
 	var fight := waves.info() + "\n" if opt.defend else ""
+	if koop:
+		if mission:
+			fight = mission.info() + "\n"
+		_info.text = "%s\n\n%s\nTab: Menü%s   H: Text aus\n%d FPS   Gegner: %d   besiegt: %d" % [
+			fight, top, "   R: neu starten" if koop.host() else "", Engine.get_frames_per_second(), alive, kills]
+		return
 	_info.text = "%s\nTab: Menü   R: neu aufstellen   B: Aufbau (%s)   X: Zeitlupe%s   H: Text aus\n\n%s%d FPS   Gegner: %d   besiegt: %d\nRechnen: %.1f ms, längster Schritt %.1f ms   Sparstufe %d %%" % [
 		top, LAYOUTS[opt.layout], " AN" if slow else "", fight, Engine.get_frames_per_second(), alive, kills, step_ms, worst, roundi(thrift * 100)]
 
@@ -1424,6 +1560,9 @@ func _build_hud() -> void:
 	editor.build(hud)
 	hud.add_child(_panel)
 	_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	if koop:
+		_koop_panel()
+		return
 	_panel.offset_left = -660
 	_panel.offset_right = -20
 	_panel.offset_top = 20
@@ -1498,6 +1637,59 @@ func _build_hud() -> void:
 		box.add_child(button)
 	_panel.hide()
 	_show_info()
+
+
+## Kleines Menü für die Modi: Was nur im Sandkasten geht, fehlt hier.
+func _koop_panel() -> void:
+	_panel.offset_left = -360
+	_panel.offset_right = -20
+	_panel.offset_top = 20
+	var margin := MarginContainer.new()
+	for side: String in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 16)
+	_panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+	if link._host_info:
+		var label := Label.new()
+		label.text = link._host_info
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(label)
+	var buttons := [["Weiter (Tab)", show_panel.bind(false)]]
+	if mission == null:
+		for entry: Array in [["Zu Fuß", "zufuss"], ["Freie Kamera mit Katapult und Co.", "frei"], ["Helikopter", "heli"], ["Düsenjäger", "jet"],
+				["Doppeldecker", "doppel"], ["Drachenflieger", "drache"], ["Drohne", "drohne"]]:
+			buttons.append([entry[0], jump_into.bind(entry[1])])
+	if koop.host():
+		buttons.append(["Neu starten (R)", func() -> void:
+			restart()
+			show_panel(false)])
+	for entry: Array in buttons:
+		_panel_button(box, entry[0], entry[1])
+	for d: Array in DEFS:
+		if d[0] in ["invert", "shadows"]:
+			var key: String = d[0]
+			var check := CheckBox.new()
+			check.text = d[1]
+			check.button_pressed = d[2]
+			check.focus_mode = Control.FOCUS_NONE
+			check.toggled.connect(func(on: bool) -> void: edit(key, on))
+			box.add_child(check)
+	if koop.host():
+		box.add_child(Menu.mode_box(link.mode, func(key: String) -> void: link.menu.mode = key))
+		_panel_button(box, "Diesen Modus starten", func() -> void: link.start_mode.call_deferred(link.menu.mode))
+	_panel_button(box, "Zum Hauptmenü", func() -> void: link.to_menu.call_deferred())
+	_panel.hide()
+
+
+func _panel_button(box: Control, text: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size.y = 32
+	button.pressed.connect(action)
+	box.add_child(button)
 
 
 ## Nur die Schattenwerfer abschalten: Ohne Schatten am Licht selbst würde der Boden dunkel.

@@ -161,6 +161,25 @@ func _others() -> Array[int]:
 		return id in there and _peer.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED)
 
 
+## Welcher Modus läuft (siehe main.gd, MODES). Kommt vor allem anderen.
+func send_mode(mode: String, only := 0) -> void:
+	for id in _others():
+		if only == 0 or id == only:
+			_mode.rpc_id(id, mode)
+
+
+## Arena: neue Runde oder Ergebnis
+func send_stage(stage: int, text: String, only := 0) -> void:
+	for id in _others():
+		if only == 0 or id == only:
+			_stage.rpc_id(id, stage, text)
+
+
+func send_heal(who: int, hp: float) -> void:
+	for id in _others():
+		_heal.rpc_id(id, who, hp)
+
+
 func send_round(number: int, wins: int, losses: int, roster: Array, only := 0) -> void:
 	for id in _others():
 		if only == 0 or id == only:
@@ -210,6 +229,22 @@ func send_world(round_number: int, ids: PackedInt32Array, states: PackedFloat32A
 func _round(number: int, wins: int, losses: int, roster: Array) -> void:
 	_connecting = 0.0
 	game.load_round(number, wins, losses, roster)
+
+
+@rpc("authority", "reliable")
+func _mode(mode: String) -> void:
+	_connecting = 0.0
+	game.load_mode(mode)
+
+
+@rpc("authority", "reliable")
+func _stage(stage: int, text: String) -> void:
+	game.show_stage(stage, text)
+
+
+@rpc("authority", "reliable")
+func _heal(who: int, hp: float) -> void:
+	game.heal(who, hp)
 
 
 @rpc("authority", "reliable")
@@ -314,6 +349,81 @@ func _my_weapon(weapon: Array) -> void:
 		var clean := Weapon.from_array(weapon).to_array()
 		game.weapon_changed(id, clean)
 		send_weapon(id, clean, id)
+
+
+# --- Labor-Modi, Inhalt siehe lab_koop.gd -------------------------------------
+
+## Aufbau und Stand, vom Host an alle oder an einen, der gerade dazukommt
+func send_lab_load(data: Dictionary, slots: Dictionary, only := 0) -> void:
+	for id in _others():
+		if only == 0 or id == only:
+			_lab_load.rpc_id(id, data, slots.get(id, 1))
+
+
+@rpc("authority", "reliable")
+func _lab_load(data: Dictionary, slot: int) -> void:
+	if game.lab:
+		game.lab.koop.load_all(data, slot)
+
+
+## Ereignisse. Der Host gibt sie an die anderen weiter, who = von wem sie stammen.
+func send_lab(msg: Array, who := 1) -> void:
+	if not is_host():
+		if _connected():
+			_lab_up.rpc_id(1, msg)
+		return
+	for id in _others():
+		if id != who:
+			_lab_down.rpc_id(id, who, msg)
+
+
+@rpc("any_peer", "reliable")
+func _lab_up(msg: Array) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if is_host() and id in members and game.lab and LabKoop.valid(msg):
+		send_lab(game.lab.koop.receive(id, msg), id)
+
+
+@rpc("authority", "reliable")
+func _lab_down(who: int, msg: Array) -> void:
+	if game.lab and LabKoop.valid(msg):
+		game.lab.koop.receive(who, msg)
+
+
+## Wo jeder Spieler ist und was er hält
+func send_lab_state(state: PackedFloat32Array, who := 1) -> void:
+	if not is_host():
+		if _connected():
+			_lab_state_up.rpc_id(1, state)
+		return
+	for id in _others():
+		if id != who:
+			_lab_state_down.rpc_id(id, who, state)
+
+
+@rpc("any_peer", "unreliable_ordered", "call_remote", 2)
+func _lab_state_up(state: PackedFloat32Array) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if is_host() and id in members and game.lab and game.lab.koop.mate_state(id, state):
+		send_lab_state(state, id)
+
+
+@rpc("authority", "unreliable", "call_remote", 2)
+func _lab_state_down(who: int, state: PackedFloat32Array) -> void:
+	if game.lab:
+		game.lab.koop.mate_state(who, state)
+
+
+## Wo die Gegnergruppen stehen
+func send_lab_groups(gen: int, data: PackedByteArray) -> void:
+	for id in _others():
+		_lab_groups.rpc_id(id, gen, data)
+
+
+@rpc("authority", "unreliable_ordered", "call_remote", 3)
+func _lab_groups(gen: int, data: PackedByteArray) -> void:
+	if game.lab:
+		game.lab.koop.load_groups(gen, data)
 
 
 ## Adressen im eigenen Netz, zum Weitergeben im selben Haushalt

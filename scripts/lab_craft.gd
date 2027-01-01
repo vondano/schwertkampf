@@ -57,6 +57,9 @@ var _returning := false
 var _left_wing := false
 var _air := 0.0
 var _mark: MeshInstance3D
+var driver := 0                 ## fliegt gerade ein Mitspieler, dann seine ID. Man selbst ist Schütze.
+var _pos := Vector3.ZERO        ## wo es bei ihm ist
+var _turn := Basis.IDENTITY
 
 
 func setup(where: Lab) -> void:
@@ -199,6 +202,41 @@ func airborne_start() -> void:
 	_outbound = false
 
 
+## Stand vom Piloten
+func follow(at: Vector3, turned: Basis, moving: Vector3) -> void:
+	_pos = at
+	_turn = turned
+	vel = moving
+	grounded = false
+
+
+func _ride(dt: float) -> void:
+	_pos += vel * dt
+	position = _pos if position.distance_to(_pos) > 15.0 else position.lerp(_pos + vel * dt, 1.0 - exp(-10.0 * dt))
+	basis = basis.slerp(_turn, 1.0 - exp(-12.0 * dt)).orthonormalized()
+	speed = vel.length()
+
+
+## Platz in der Helikopter-Mission einnehmen
+func seat(pilot_id: int, me: int) -> void:
+	driver = 0 if pilot_id == me else pilot_id
+	gunner = driver != 0
+	_pos = position
+	_turn = basis
+	_stick = Vector2.ZERO
+	_trigger = [false, false]
+	_zoom = false
+	weapon = 0
+	_cam = basis
+	_gy = basis.get_euler().y
+	_gp = -0.45
+	_auto_yaw = _heading()
+	_returning = false
+	if hot and not gunner:
+		lab.thermal(false)
+		hot = false
+
+
 func enter() -> void:
 	if grounded and kind == "drache":
 		# Ohne Motor: Er wird hochgeschleppt.
@@ -235,6 +273,14 @@ func _get_out() -> void:
 
 func _crash() -> void:
 	var at := position
+	if lab.mission:
+		lab.explode(at, 8.0, 1.2)
+		airborne_start()
+		_air = 0.0
+		_cam = basis
+		_auto_yaw = 0.0
+		lab.tell("Abgestürzt! Weiter geht es am Startpunkt.")
+		return
 	lab.take(lab.player)
 	park()
 	lab.explode(at, 8.0, 1.2)
@@ -274,8 +320,16 @@ func button(which: int, on: bool) -> void:
 func key(code: Key) -> bool:
 	match code:
 		KEY_E:
-			_get_out()
+			if lab.mission:
+				lab.say("In dieser Mission bleibt ihr im Helikopter.")
+			else:
+				_get_out()
 		KEY_C:
+			if lab.mission and lab.koop.mates:
+				lab.koop.note(["C"])
+				if lab.koop.host():
+					lab.mission.swap(lab.koop.me())
+				return true
 			gunner = not gunner
 			weapon = 0
 			_zoom = false
@@ -313,6 +367,10 @@ func tick(dt: float) -> void:
 	# Pfeiltasten gehen auch, falls die Maus zu nervös ist
 	_stick += Vector2(axis(KEY_LEFT, KEY_RIGHT), axis(KEY_UP, KEY_DOWN)) * 5.0 * dt
 	_stick = _stick.limit_length(1.0)
+	if driver != 0:
+		_ride(dt)
+		_finish(dt)
+		return
 	var far := Vector2(position.x, position.z).length()
 	if far > LIMIT and not _returning:
 		_returning = true
@@ -335,6 +393,11 @@ func tick(dt: float) -> void:
 	if _touch():
 		_crash()
 		return
+	_finish(dt)
+
+
+## Rotoren und Propeller drehen
+func whirl(dt: float) -> void:
 	for n in _spin.size():
 		var turns := 26.0 if not grounded or absf(speed) > 1.0 else 9.0
 		if kind == "heli" and n == 1:
@@ -343,6 +406,10 @@ func tick(dt: float) -> void:
 			_spin[n].rotate_z(turns * dt)
 		else:
 			_spin[n].rotate_y(turns * (1.6 if kind == "drohne" else 1.0) * dt)
+
+
+func _finish(dt: float) -> void:
+	whirl(dt)
 	lab.hum(spec.tone, 0.75 + clampf(vel.length() / (spec.speed[2] if spec.has("speed") else 45.0), 0, 1) * 0.7)
 	_shoot(dt)
 	_view(dt)
@@ -634,7 +701,7 @@ func info() -> String:
 	var text := "%s, %s   Tempo %d km/h   Höhe %d m\n" % [spec.name, "Schütze" if gunner else "Pilot", roundi(vel.length() * 3.6), roundi(position.y - spec.gear)]
 	if gunner:
 		text += "Linksklick: %s%s   Rechtsklick: heranzoomen   T: Wärmebild\n" % [list[weapon].name, "   Mausrad: andere Waffe" if list.size() > 1 else ""]
-		text += "Er fliegt allein. A/D: Richtung%s" % ["   W/S: vor und zurück" if spec.has("rotor") else ""]
+		text += "Dein Mitspieler fliegt." if driver != 0 else "Er fliegt allein. A/D: Richtung%s" % ["   W/S: vor und zurück" if spec.has("rotor") else ""]
 	else:
 		text += "Linksklick: %s%s\n" % [list[0].name, "   Rechtsklick: " + list[1].name if list.size() > 1 else ""]
 		if spec.has("easy"):
@@ -645,6 +712,8 @@ func info() -> String:
 			text += "Maus: Nase und Rollen   A/D: Seitenruder   W/S: Schub" + ("   Zum Abheben: W halten, dann Maus zu dir ziehen" if grounded else "")
 		else:
 			text += "Maus: Nase und Rollen   Tempo kommt aus der Höhe, Aufwind aus den hellen Säulen und über Explosionen"
+	if lab.mission:
+		return text + ("\nC: Plätze tauschen" if lab.koop.mates else "\nC: Platz wechseln") + "   V: Cockpit"
 	return text + "\nC: Platz wechseln   V: Cockpit   E: aussteigen (in der Luft mit Fallschirm)"
 
 

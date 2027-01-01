@@ -6,8 +6,9 @@ Godot 4.8, GDScript, Renderer GL Compatibility.
 ## Wo was liegt
 
 - `README.md`: Steuerung und was jede Datei tut. Zuerst lesen.
-- `main.tscn` mit `scripts/main.gd`: normales Spiel mit Koop (bis 6 Spieler, UDP 24555), 120 Ticks pro Sekunde.
-- `lab.tscn` mit `scripts/lab*.gd` und Shadern in `lab/`: Zerstörungslabor, der Sandkasten zum Ausprobieren. Nur Einzelspieler, 60 Ticks.
+- `main.tscn` mit `scripts/main.gd`: normales Spiel mit Koop (bis 6 Spieler, UDP 24555), 120 Ticks pro Sekunde. Startet auch alle Modi.
+- Modi: Freier Kampf und Arena laufen in `main.gd`. Verteidigung, Belagerung und Helikopter-Mission sind das Labor mit gesetztem `link`, dann gleicht `lab_koop.gd` alles ab.
+- `lab.tscn` mit `scripts/lab*.gd` und Shadern in `lab/`: Zerstörungslabor, der Sandkasten zum Ausprobieren, 60 Ticks. Aus dem Hauptmenü geöffnet nur Einzelspieler.
 - `tests/`: Selbsttests.
 - **Ideen und Konzepte liegen nicht hier**, sondern im privaten Repo `vondano/obsidian-privat` unter `Spiele/Schwertkampf/IDEEN.md`. Neue Ideen nur dort eintragen, nie in dieses Repo.
 
@@ -40,6 +41,6 @@ GDScript-Fallen: Bei Werten ohne festen Typ den Typ hinschreiben (`var x: float 
 - Spaß vor Realismus, nichts Nerviges, kein Friendly Fire.
 - Muss auch auf langsameren Rechnern flüssig laufen.
 - Neue Modi zuerst einzeln im Labor ausprobieren.
-- Koop: Jeder soll ein direktes Gefühl haben, strenge Gleichheit ist zweitrangig. Der Host rechnet, übertragen wird sparsam, Effekte macht jeder PC selbst. Für das Labor kommt Koop erst später.
+- Koop: Jeder soll ein direktes Gefühl haben, strenge Gleichheit ist zweitrangig. Der Host rechnet, übertragen wird sparsam, Effekte macht jeder PC selbst. Im Labor rechnet jeder seine eigenen Treffer und meldet sie, den Rest macht der Host.
 
 Vom Nutzer für gut befunden, nicht ungefragt ändern: Mausrad-Zielwechsel, Umsehen mit der mittleren Maustaste, Zielart „Gruppe“, höchstens 3 Angreifer ab 7 Gegnern, Streitkolben bleibt hängen, Stich auf den Mauspunkt, Grundregel fürs Blocken, Effekte im Labor.

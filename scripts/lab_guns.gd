@@ -46,7 +46,9 @@ class Shot extends RefCounted:
 	var stuck := false
 	var bau: LabBau             ## worin der Pfeil steckt
 	var block := -1
+	var dry := false            ## Schuss eines Mitspielers, nur zum Ansehen
 
+var _inside := false            ## gehört zu einem Schuss, der schon gemeldet ist
 var lab: Lab
 var shots: Array[Shot] = []
 
@@ -60,6 +62,18 @@ func clear() -> void:
 
 ## Ein Schuss aus einer Waffe am Boden
 func fire(gun: Dictionary, from: Vector3, way: Vector3) -> void:
+	_report(["A", GUNS.find(gun), from, way])
+	_inside = true
+	_fire(gun, from, way)
+	_inside = false
+
+
+func _report(what: Array) -> void:
+	if lab.koop and not _inside:
+		lab.koop.note(what)
+
+
+func _fire(gun: Dictionary, from: Vector3, way: Vector3) -> void:
 	var tone: Array = gun.sound
 	lab.sound(tone[0], from, tone[1], tone[2])
 	match gun.kind:
@@ -79,6 +93,7 @@ func fire(gun: Dictionary, from: Vector3, way: Vector3) -> void:
 
 ## Kugel, die sofort trifft. Liefert, wie weit sie kam.
 func bullet(from: Vector3, way: Vector3, gun: Dictionary) -> float:
+	_report(["A", GUNS.find(gun), from, way])
 	var at := from
 	var gone := 0.0
 	var left: int = gun.get("pierce", 1)
@@ -123,7 +138,7 @@ func bullet(from: Vector3, way: Vector3, gun: Dictionary) -> float:
 
 func _chip(bau: LabBau, at: Vector3, way: Vector3, gun: Dictionary) -> void:
 	lab.puff(at - way * 0.1, -way * 1.5, 0.45, 0.7, lab._dusty(Lab.GREY_DUST), 0.1)
-	if randf() < gun.get("chip", 0.0):
+	if randf() < gun.get("chip", 0.0) and not lab.foreign():
 		var i := bau.solid(at)
 		if i >= 0:
 			bau.hit_way = lab._flat(way, way)
@@ -135,12 +150,15 @@ func tracer(from: Vector3, way: Vector3, speed: float, radius: float, power: flo
 	var far: float = lab.trace(from, way, 2600.0).far
 	var time := far / speed
 	lab._puffs.add(way * speed, Vector3(lab.now, time + 0.02, 0.1), Vector3(2, 0, 0), from, Color(1.0, 0.7, 0.25), lab.now + time)
-	if far < 2590.0 and radius > 0.0:
+	_report(["S", from, way, speed])
+	if far < 2590.0 and radius > 0.0 and not lab.foreign():
 		lab._shots.append({"time": lab.now + time, "at": from + way * far, "radius": radius, "power": power})
 
 
 func launch(spec: Dictionary, from: Vector3, vel: Vector3) -> Shot:
+	_report(["L", spec.sort, float(spec.get("drop", 9.8)), from, vel])
 	var s := Shot.new()
+	s.dry = lab.foreign()
 	s.spec = spec
 	s.pos = from
 	s.vel = vel
@@ -215,6 +233,8 @@ func _move(s: Shot, dt: float) -> bool:
 		s.pos += way * hit.far
 		left -= hit.far
 		if s.spec.has("radius"):
+			if s.dry:
+				return true     # die Explosion meldet der Schütze selbst
 			lab.explode(s.pos, s.spec.radius, s.spec.power * lab.opt.power)
 			return true
 		if hit.what == "wand" or hit.what == "boden":
@@ -229,7 +249,8 @@ func _move(s: Shot, dt: float) -> bool:
 					return true
 			_place(s)
 			return false
-		lab.strike(hit, s.pos, way * s.spec.force * lab.opt.power, s.spec.rip)
+		if not s.dry:
+			lab.strike(hit, s.pos, way * s.spec.force * lab.opt.power, s.spec.rip)
 		s.vel *= 0.85
 		s.pierce -= 1
 		if s.pierce <= 0:
@@ -247,6 +268,8 @@ func _flame(gun: Dictionary, from: Vector3, way: Vector3) -> void:
 	for i in 2:
 		var v := (way + Vector3(randfn(0, 0.05), randfn(0, 0.05), randfn(0, 0.05))) * far * 2.8
 		lab._puff(1, from, v, randf_range(0.5, 0.8), randf_range(0.7, 1.4), Color.WHITE, 0.9)
+	if lab.foreign():
+		return
 	# Reihum einen Punkt im Strahl prüfen
 	var at := from + way * randf_range(1.5, far)
 	for hit: Array in lab.near(at, 0.6 + from.distance_to(at) * 0.08).slice(0, 4):

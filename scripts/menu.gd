@@ -8,10 +8,15 @@ signal join(address: String)
 signal resume
 signal lab
 signal leave
+signal switch(mode: String)
 
+## Alle Modi, die man auswählen kann. "kampf" und "arena" laufen in main.gd, der Rest im Labor.
+const MODES := {"kampf": "Freier Kampf", "arena": "Arena", "verteidigung": "Verteidigung",
+	"belagerung": "Belagerung", "heli": "Helikopter-Mission"}
 const SETTINGS := "user://einstellungen.cfg"
 var _box: VBoxContainer
 var _address := ""
+var mode := "kampf"             ## gewählter Modus für "Allein spielen" und "Koop hosten"
 
 
 func _ready() -> void:
@@ -35,6 +40,7 @@ func show_main(message := "") -> void:
 	_open("Schwertspiel")
 	if message:
 		_line(message, Color(1, 0.75, 0.45))
+	_modes()
 	_button("Allein spielen", solo.emit)
 	_button("Koop hosten", host.emit)
 	var field := LineEdit.new()
@@ -59,11 +65,14 @@ func show_wait(address: String) -> void:
 	_button("Abbrechen", leave.emit)
 
 
-func show_pause(info: String) -> void:
+func show_pause(info: String, can_switch := false) -> void:
 	_open("Menü")
 	if info:
 		_line(info, Color(0.85, 0.88, 0.92))
 	_button("Weiter", resume.emit)
+	if can_switch:
+		_modes()
+		_button("Diesen Modus starten", func() -> void: switch.emit(mode))
 	_button("Zum Hauptmenü", leave.emit)
 
 
@@ -72,6 +81,22 @@ func _open(title: String) -> void:
 		child.queue_free()
 	_line(title, Color.WHITE, 26)
 	show()
+
+
+## Auswahl des Modus. Mitspieler bekommen immer den vom Host.
+func _modes() -> void:
+	_box.add_child(mode_box(mode, func(key: String) -> void: mode = key))
+
+
+static func mode_box(now: String, picked: Callable) -> OptionButton:
+	var box := OptionButton.new()
+	box.custom_minimum_size.y = 36
+	var keys: Array = MODES.keys()
+	for key: String in keys:
+		box.add_item("Modus: " + MODES[key])
+	box.select(maxi(keys.find(now), 0))
+	box.item_selected.connect(func(i: int) -> void: picked.call(keys[i]))
+	return box
 
 
 func _line(text: String, tint: Color, font_size := 16) -> void:
