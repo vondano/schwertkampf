@@ -37,7 +37,7 @@ void vertex() {
 		v = around(v, axis, a);
 		n = around(n, axis, a);
 		v += c;
-		v.y = max(v.y, 0.03);
+		v.y = max(v.y, 0.03 + ground_at(c.xz));
 		VERTEX = (VIEW_MATRIX * vec4(v, 1.0)).xyz;
 		NORMAL = normalize(mat3(VIEW_MATRIX) * n);
 	}

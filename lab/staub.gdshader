@@ -20,7 +20,7 @@ void vertex() {
 		p += d[0].xyz * way * (0.35 + UV2.y * 1.1);
 		p += (vec3(hash(seed), hash(seed + 1.0), hash(seed + 2.0)) - 0.5) * way * 5.0;
 		p += vec3(sin(q * 3.0 + seed), 0.0, cos(q * 2.6 + seed)) * q * 0.16;
-		p.y = max(p.y - q * q * 0.55, 0.02);
+		p.y = max(p.y - q * q * 0.55, 0.02 + ground_at(p.xz));
 		float size = (0.016 + 0.024 * UV2.x) * (1.0 - smoothstep(0.55, 1.0, t / life)) * (1.0 + q);
 		VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz + vec3(around(vec3(UV, 0.0), vec3(0.0, 0.0, 1.0), seed + q * 5.0).xy * size, 0.0);
 		NORMAL = vec3(0.0, 0.5, 0.85);

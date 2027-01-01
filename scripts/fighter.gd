@@ -9,6 +9,8 @@ signal died(fighter: Fighter)
 
 # --- Stellschrauben fürs Spielgefühl ---------------------------------------
 const WALK_SPEED := 2.9         ## m/s
+const SPRINT := 1.5             ## Faktor beim Rennen (Umschalt)
+const ARMOR := [1.0, 0.65, 0.4] ## so viel Schaden kommt durch: keine, leichte, schwere Rüstung
 const WALK_ACCEL := 11.0        ## höher = direkter, niedriger = träger
 const SWORD_PULL := 95.0        ## wie stark das Schwert der Maus folgt
 const SWORD_DAMP := 13.0        ## höher = weniger Nachschwingen
@@ -84,7 +86,7 @@ const BRACES := [
 	[PELVIS, HEAD], [SH_L, SH_R], [HI_L, HI_R], [SH_L, HI_L], [SH_R, HI_R],
 	[SH_L, HI_R], [SH_R, HI_L], [HEAD, SH_L], [HEAD, SH_R],
 ]
-const NET_SIZE := 23            ## Zahlen pro Figur in einer Netzwerknachricht
+const NET_SIZE := 25            ## Zahlen pro Figur in einer Netzwerknachricht
 
 # Netzwerk
 var id := 0                     ## Spieler: Verbindungsnummer, Gegner: negativ
@@ -98,6 +100,7 @@ var _fix_sword := Vector2.ZERO
 var brain: RefCounted
 var move := Vector2.ZERO        ## x = rechts, y = vorwärts
 var aim := Vector2(0.4, 0.6)    ## Zielwinkel der Schwertspitze (rechts, hoch)
+var sprint := false             ## rennt
 var stab := false               ## Stich läuft
 var extend := false             ## Angriffshaltung: Waffe weiter draußen
 var block := false              ## Blockhaltung: Waffe quer vor dem Körper
@@ -113,6 +116,11 @@ var target: Fighter = null      ## zuletzt gewählter Gegner
 
 # Zustand
 var team := 0
+var armor := 0:                 ## Rüstung, siehe ARMOR
+	set(v):
+		if v != armor:
+			armor = clampi(v, 0, ARMOR.size() - 1)
+			_shine()
 var color := Color.WHITE
 var hp := MAX_HP
 var max_hp := MAX_HP
@@ -270,6 +278,8 @@ func _tick_alive(dt: float) -> void:
 
 	# Laufen, rückwärts etwas langsamer
 	var wish := (right() * move.x + forward() * move.y).limit_length(1.0) * WALK_SPEED
+	if sprint and not block and not stab:
+		wish *= SPRINT
 	if move.y < 0.0:
 		wish *= 0.75
 	velocity = velocity.lerp(wish * control, 1.0 - exp(-WALK_ACCEL * control * dt))
@@ -327,7 +337,8 @@ func net_state() -> PackedFloat32Array:
 			thrust, thrust_vel, reach_aim, 1.0 if stab else 0.0, boost, 1.0 if extend else 0.0,
 			1.0 if block else 0.0, 1.0 if reverse else 0.0,
 			1.0 if bash else 0.0,
-			1.0 if cock else 0.0])
+			1.0 if cock else 0.0,
+			1.0 if sprint else 0.0, float(armor)])
 
 
 ## Übernimmt den Zustand von einem anderen PC. Die Figur wird hier mit denselben
@@ -347,6 +358,8 @@ func net_apply(d: PackedFloat32Array, current: bool) -> void:
 		bashed.clear()
 	bash = d[21] > 0.5
 	cock = d[22] > 0.5
+	sprint = d[23] > 0.5
+	armor = int(d[24])
 	_fix_yaw = angle_difference(yaw, d[2])
 	if not current:
 		_fix_pos = Vector3.ZERO
@@ -952,6 +965,19 @@ func _build_meshes() -> void:
 	_weapon_mesh = Parts.weapon(self, weapon)
 	_trail = Trail.new()
 	add_child(_trail)
+
+
+## Goldener Schein für die Rüstung
+func _shine() -> void:
+	if _material == null or armor == 0:
+		if _material:
+			_material.next_pass = null
+		return
+	var gold := ShaderMaterial.new()
+	gold.shader = load("res://schein.gdshader")
+	gold.set_shader_parameter("strength", 0.55 if armor == 1 else 1.0)
+	gold.set_shader_parameter("thick", 0.02 if armor == 1 else 0.035)
+	_material.next_pass = gold
 
 
 func _draw() -> void:

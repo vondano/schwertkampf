@@ -13,6 +13,15 @@ static func paint(color: Color, roughness := 0.8) -> StandardMaterial3D:
 	return mat
 
 
+## Leuchtet von selbst
+static func glow(color: Color) -> StandardMaterial3D:
+	var mat := paint(color)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if color.a < 1.0:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return mat
+
+
 static func blood() -> StandardMaterial3D:
 	if _blood_mat == null:
 		_blood_mat = paint(BLOOD, 0.45)
@@ -60,6 +69,12 @@ static func weapon(parent: Node3D, w: Weapon) -> Node3D:
 	var wood := paint(Color(0.32, 0.22, 0.14))
 	var tail := w.hand_gap() + 0.1
 	var thick := 0.024 + w.weight * 0.004
+	if w.energy:
+		# Heller Kern in einem durchsichtigen Schein
+		box(root, Vector3(0.04, 0.26, 0.04), -0.08, iron)
+		box(root, Vector3(0.026, w.length - 0.05, 0.026), w.length * 0.5 + 0.025, glow(Color(0.85, 0.98, 1.0)))
+		box(root, Vector3(0.075, w.length, 0.075), w.length * 0.5 + 0.04, glow(Color(0.1, 0.65, 1.0, 0.4)))
+		return root
 	if w.sharp < Weapon.CAN_CUT:
 		# stumpf: Schaft mit Kopf
 		box(root, Vector3(thick, w.length + tail, thick), (w.length - tail) * 0.5, wood)

@@ -45,6 +45,7 @@ func counted() -> bool:
 
 
 func _run() -> void:
+	Settings.persist = false
 	lab = load("res://lab.tscn").instantiate()
 	root.add_child(lab)
 	lab.take(null)

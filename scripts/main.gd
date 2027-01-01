@@ -46,6 +46,8 @@ var port := Net.PORT            ## nur Tests nehmen einen anderen
 
 var mode := "kampf"             ## siehe Menu.MODES
 var stage := 0                  ## Arena: laufende Runde
+var shells := 0                 ## Arena: Schüsse für die Schrotflinte
+var _kills := 0                 ## Arena: eigene Siege seit dem letzten Schuss
 var lab: Lab                    ## läuft gerade ein Labor-Modus, dann hier
 var _surroundings: Node         ## Himmel des Kampfs, solange das Labor läuft
 
@@ -61,6 +63,7 @@ func _ready() -> void:
 	net.closed.connect(to_menu)
 	combat.clashed.connect(_on_clash)
 	combat.hit.connect(_on_hit)
+	combat.chopped.connect(_on_chop)
 	combat.bashed.connect(_on_bash)
 	combat.deflected.connect(_on_deflect)
 	overlay.camera = camera
@@ -220,11 +223,13 @@ func start_round() -> void:
 	$HUD/Message.text = ""
 	for id: int in _slots:
 		spawn_entry(_player_entry(id))
+	_kills = 0
+	shells = 0
 	if mode == "arena":
-		stage = 1
+		stage = menu.entry("arena")
 		_spawn_wave(Vector3(0, 0, -5), PI)
 		net.send_round(round_number, wins, losses, _roster())
-		_announce("Runde 1")
+		_announce("Runde %d" % stage)
 		_snap_camera()
 		return
 	var count := mini(_slots.size() * Settings.value("anzahl"), MAX_ENEMIES)
@@ -244,16 +249,19 @@ func start_round() -> void:
 ## Arena: die Gegner der laufenden Runde in Reihen aufstellen. Liefert ihre Einträge.
 func _spawn_wave(at: Vector3, facing: float) -> Array:
 	var out := []
-	var count := mini(Arena.count(stage, _slots.size()), MAX_ENEMIES)
-	var health := Arena.health(stage)
+	var squad := Arena.squad(stage, _slots.size())
+	var count := mini(squad.size(), MAX_ENEMIES)
 	var turned := Basis(Vector3.UP, facing)
 	for i in count:
+		var kind := squad[i]
+		var health := Arena.health(kind, stage)
 		var row := i / 6
 		var in_row := mini(count - row * 6, 6)
 		var spot := Vector3((i % 6 - (in_row - 1) * 0.5) * 1.6 + randf_range(-0.2, 0.2), 0, row * 1.5 + randf_range(-0.2, 0.2))
-		out.append([_next_enemy_id, at + turned * spot, facing, 1, ENEMY_COLOR, health, Arena.weapon(stage), {}, health])
+		out.append([_next_enemy_id, at + turned * spot, facing, 1, Arena.KINDS[kind].color, health, Arena.weapon(kind, stage), {}, health])
 		_next_enemy_id -= 1
 		spawn_entry(out[-1])
+		fighters[-1].brain.skill = Arena.skill(kind, stage)
 	return out
 
 
@@ -404,6 +412,7 @@ func spawn_entry(e: Array) -> void:
 		f.sever_arm(bone, e[7][bone], null)
 	if f.id == net.my_id():
 		player = f
+		f.armor = Settings.value("ruestung")
 		f.brain = player_brain
 		player_brain.reset()
 		targeting.reset()
@@ -412,8 +421,6 @@ func spawn_entry(e: Array) -> void:
 	elif f.id < 0 and net.is_host():
 		var ai := AiBrain.new()
 		ai.passive = Settings.value("passiv")
-		if mode == "arena":
-			ai.skill = Arena.skill(stage)
 		f.brain = ai
 	else:
 		f.remote = true
@@ -549,6 +556,8 @@ func remote_world(number: int, ack: int, ids: PackedInt32Array, states: PackedFl
 
 func load_round(number: int, new_wins: int, new_losses: int, roster: Array) -> void:
 	round_number = number
+	_kills = 0
+	shells = 0
 	wins = new_wins
 	losses = new_losses
 	$HUD/Message.text = ""
@@ -581,6 +590,12 @@ func apply_event(d: Dictionary) -> void:
 		if a and a.alive and b.alive:
 			Combat.apply_clash(a, b, d.rel, d.push_a, d.push_b)
 			_clash_effects(d.point, d.rel.length())
+	elif d.type == "chop":
+		if b.alive:
+			_chop_effects(b, d.point, d.length)
+			Combat.apply_chop(b, d.length)
+	elif d.type == "shot":
+		_shot_effects(b)
 	elif d.type == "deflect":
 		if a and a.alive and b.alive:
 			Combat.apply_deflect(a, b, d.push)
@@ -630,6 +645,8 @@ func _on_setting(key: String) -> void:
 		_new_round = true
 	if (all or key == "gegnerwaffe") and mode != "arena":
 		_arm_enemies()
+	if (all or key == "ruestung") and player:
+		player.armor = Settings.value("ruestung")
 	if all or key == "passiv":
 		for f in fighters:
 			if f.id < 0 and f.brain is AiBrain:
@@ -649,8 +666,8 @@ func _arm_enemies() -> void:
 func _enemy_weapon() -> Array:
 	var choice: int = Settings.value("gegnerwaffe")
 	if choice == 4:
-		return my_weapon.to_array().slice(0, 4)     # ohne Tempo
-	return Weapon.PRESETS.values()[choice] if choice < 4 else Weapon.PRESETS.values().pick_random()
+		return my_weapon.to_array().slice(0, 4)     # ohne Tempo und Energie
+	return Weapon.PRESETS.values()[choice if choice < Weapon.ENEMY_KINDS else randi() % Weapon.ENEMY_KINDS]
 
 
 func weapon_changed(id: int, weapon: Array) -> void:
@@ -672,6 +689,81 @@ func _on_hit(attacker: Fighter, victim: Fighter, h: Dictionary) -> void:
 	h.type = "hit"
 	_publish(attacker, victim, h)
 	_hit_effects(victim, h)
+	if attacker == player and mode == "arena" and h.zone != "Leiche" and not victim.alive:
+		_kills += 1
+		if _kills >= Arena.SHELL_KILLS:
+			_kills = 0
+			shells += 1
+
+
+func _on_chop(attacker: Fighter, victim: Fighter, point: Vector3, length: float) -> void:
+	_publish(attacker, victim, {"type": "chop", "point": point, "length": length})
+	_chop_effects(victim, point, length)
+
+
+## Das abgeschnittene Stück fällt herunter.
+func _chop_effects(victim: Fighter, point: Vector3, _length: float) -> void:
+	sfx.play("clang", point, 0.8)
+	sfx.burst(point, Color(0.5, 0.9, 1.0), 16)
+	var piece := Parts.node(self, BoxMesh.new(), Parts.paint(Color(0.7, 0.72, 0.76), 0.4))
+	piece.mesh.size = Vector3(0.04, 0.35, 0.03)
+	piece.transform = Transform3D(Parts.along(victim.p[Fighter.GRIP], victim.p[Fighter.TIP]), point)
+	var fall := create_tween().set_parallel()
+	fall.tween_property(piece, "position", Vector3(point.x, 0.03, point.z) + victim.right() * randf_range(-0.6, 0.6), 0.45).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	fall.tween_property(piece, "rotation", Vector3(PI / 2, randf() * TAU, 0), 0.45)
+	fall.chain().tween_interval(4.0)
+	fall.chain().tween_callback(piece.queue_free)
+
+
+# --- Schrotflinte, der Bonus in der Arena ------------------------------------
+
+const SHOT_RANGE := 12.0
+const SHOT_WIDE := 0.28         ## halber Öffnungswinkel (rad)
+
+## Ziehen, schießen, weg. Trifft alle, die davor stehen, aus der Nähe am stärksten.
+func fire_shotgun() -> void:
+	if mode != "arena" or player == null or not player.alive or shells <= 0:
+		return
+	shells -= 1
+	_publish(player, player, {"type": "shot"})
+	_shot_effects(player)
+	var from := player.p[Fighter.CHEST]
+	for f: Fighter in fighters.duplicate():
+		if f.team == player.team or not f.alive:
+			continue
+		var to := (f.p[Fighter.CHEST] - from) * Vector3(1, 0, 1)
+		var far := to.length()
+		if far > SHOT_RANGE or to.angle_to(player.forward()) > SHOT_WIDE + 0.35 / maxf(far, 0.5):
+			continue
+		var share := clampf(1.2 - far / SHOT_RANGE, 0.2, 1.0)
+		var h := {"point": f.p[Fighter.CHEST], "damage": 190.0 * share, "impulse": to.normalized() * 24.0 * share, "zone": "Schrot",
+			"bone": Fighter.TORSO, "power": 0.0, "sever": share > 0.85, "t": 0.5, "force": 99.0, "pierce": false}
+		Combat.apply_hit(player, f, h)
+		_on_hit(player, f, h)
+
+
+func _shot_effects(who: Fighter) -> void:
+	var from := who.p[Fighter.CHEST] + who.right() * 0.12 + who.forward() * 0.35 + Vector3.DOWN * 0.08
+	var gun := Node3D.new()
+	add_child(gun)
+	gun.transform = Transform3D(Basis.looking_at(who.forward()), from)
+	for part: Array in LabGuns.GUNS[3].form:
+		var mesh := BoxMesh.new()
+		mesh.size = part[0]
+		Parts.node(gun, mesh, Parts.paint(part[2], 0.5)).position = part[1]
+	var flash := OmniLight3D.new()
+	flash.light_color = Color(1.0, 0.7, 0.3)
+	flash.light_energy = 6.0
+	flash.omni_range = 7.0
+	flash.position = Vector3(0, 0.1, -0.9)
+	gun.add_child(flash)
+	var muzzle := from + who.forward() * 0.8
+	sfx.play("shot", muzzle, 1.0)
+	sfx.burst(muzzle, Color(1.0, 0.75, 0.3), 30)
+	sfx.burst(muzzle, Color(0.6, 0.6, 0.6), 20)
+	_shake = maxf(_shake, 1.0 if who == player else 0.4)
+	get_tree().create_timer(0.07).timeout.connect(flash.queue_free)
+	get_tree().create_timer(0.55).timeout.connect(gun.queue_free)
 
 
 func _on_deflect(attacker: Fighter, victim: Fighter, push: Vector3, point: Vector3) -> void:
@@ -836,8 +928,11 @@ func _update_hud() -> void:
 		if f.alive and f.team == 1:
 			left += 1
 	var text := "Arena, Runde %d   Gegner: %d" % [stage, left] if mode == "arena" else "Siege %d : %d Niederlagen   Gegner: %d" % [wins, losses, left]
-	text += "\nMaus: Waffe führen   Linksklick: %s   WASD: laufen\nRechtsklick: Haltung wechseln (%s)\nMausrad: Ziel wechseln   Mittlere Taste halten: umsehen\nQ: Anvisieren (%s)   1-4: Waffe   Tab: Einstellungen\nF11: Vollbild   Esc: Menü" % [
-		"Wegstoßen" if player_brain.blocking else "Stich", "Block" if player_brain.blocking else "Angriff", "an" if lock_on else "aus"]
+	text += "\nMaus: Waffe führen   Linksklick: %s   WASD: laufen\nRechtsklick: Haltung wechseln (%s)\nMausrad: Ziel wechseln   Mittlere Taste halten: umsehen\nQ: Anvisieren (%s)   1-5: Waffe   Umschalt: rennen   T: Rüstung (%s)\nTab: Einstellungen   F11: Vollbild   Esc: Menü" % [
+		"Wegstoßen" if player_brain.blocking else "Stich", "Block" if player_brain.blocking else "Angriff", "an" if lock_on else "aus",
+		["keine", "leichte", "schwere"][Settings.value("ruestung")]]
+	if mode == "arena":
+		text += "\nF: Schrotflinte, %s" % ("%d Schuss bereit!" % shells if shells > 0 else "noch %d Siege bis zum Schuss" % (Arena.SHELL_KILLS - _kills))
 	if net.is_host():
 		text += "   R: neu starten"
 	if Settings.value("fps"):
@@ -894,11 +989,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 					_looking = false
 					panel.open(net.is_host())
-			KEY_1, KEY_2, KEY_3, KEY_4:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
 				if not menu.visible:
 					Settings.put_preset(Weapon.PRESETS.keys()[event.physical_keycode - KEY_1])
 					panel.refresh()
 					_choose_weapon(Settings.weapon())
+			KEY_F:
+				if not menu.visible and not panel.visible:
+					fire_shotgun()
+			KEY_T:
+				if not menu.visible:
+					Settings.put("ruestung", (Settings.value("ruestung") + 1) % Fighter.ARMOR.size())
+					panel.refresh()
+					_on_setting("ruestung")
 			KEY_Q:
 				lock_on = not lock_on
 			KEY_R:

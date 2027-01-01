@@ -13,9 +13,12 @@ signal switch(mode: String)
 ## Alle Modi, die man auswählen kann. "kampf" und "arena" laufen in main.gd, der Rest im Labor.
 const MODES := {"kampf": "Freier Kampf", "arena": "Arena", "verteidigung": "Verteidigung",
 	"belagerung": "Belagerung", "heli": "Helikopter-Mission"}
+## Zum Testen kann man später einsteigen: [wie es heißt, höchste Zahl]
+const ENTRIES := {"arena": ["Runde", 40], "verteidigung": ["Welle", 60], "belagerung": ["Lager", 12], "heli": ["Basis", 15]}
 const SETTINGS := "user://einstellungen.cfg"
 var _box: VBoxContainer
 var _address := ""
+var starts := {}                ## Modus -> wo man einsteigt
 var mode := "kampf"             ## gewählter Modus für "Allein spielen" und "Koop hosten"
 
 
@@ -31,6 +34,17 @@ func _ready() -> void:
 	_box.custom_minimum_size.x = 380
 	_box.add_theme_constant_override("separation", 10)
 	margin.add_child(_box)
+	# Die Version steht immer unten in der Ecke, außerhalb des Kastens in der Mitte.
+	var version := Label.new()
+	version.name = "Version"
+	version.text = "Version " + Net.version()
+	version.top_level = true
+	version.add_theme_font_size_override("font_size", 16)
+	version.add_theme_color_override("font_color", Color(0.15, 0.17, 0.2))
+	add_child(version)
+	version.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 14)
+	version.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var file := ConfigFile.new()
 	if file.load(SETTINGS) == OK:
 		_address = file.get_value("netz", "adresse", "")
@@ -85,11 +99,45 @@ func _open(title: String) -> void:
 
 ## Auswahl des Modus. Mitspieler bekommen immer den vom Host.
 func _modes() -> void:
-	_box.add_child(mode_box(mode, func(key: String) -> void: mode = key))
+	_box.add_child(picker())
+
+
+## Ab welcher Runde, Welle oder Basis es losgeht
+func entry(key: String) -> int:
+	return starts.get(key, 1)
+
+
+## Auswahl von Modus und Einstieg, auch für das Menü im Labor
+func picker() -> VBoxContainer:
+	var all := VBoxContainer.new()
+	var label := Label.new()
+	var slider := HSlider.new()
+	slider.name = "Einstieg"
+	slider.min_value = 1
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.scrollable = false
+	var refresh := func() -> void:
+		label.visible = ENTRIES.has(mode)
+		slider.visible = label.visible
+		if label.visible:
+			slider.max_value = ENTRIES[mode][1]
+			slider.set_value_no_signal(entry(mode))
+			label.text = "Einstieg: %s %d" % [ENTRIES[mode][0], entry(mode)]
+	slider.value_changed.connect(func(v: float) -> void:
+		starts[mode] = int(v)
+		refresh.call())
+	all.add_child(mode_box(mode, func(key: String) -> void:
+		mode = key
+		refresh.call()))
+	all.add_child(label)
+	all.add_child(slider)
+	refresh.call()
+	return all
 
 
 static func mode_box(now: String, picked: Callable) -> OptionButton:
 	var box := OptionButton.new()
+	box.focus_mode = Control.FOCUS_NONE
 	box.custom_minimum_size.y = 36
 	var keys: Array = MODES.keys()
 	for key: String in keys:

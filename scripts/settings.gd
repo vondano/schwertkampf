@@ -11,6 +11,8 @@ const DEFS := [
 	["Waffe", "schwerpunkt", "Schwerpunkt (Hand – Spitze)", 0.35, [0.0, 1.0, 0.05]],
 	["Waffe", "schaerfe", "Schärfe (stumpf – scharf)", 0.8, [0.0, 1.0, 0.05]],
 	["Waffe", "tempo", "Tempo (träge – flott)", 1.5, [0.5, 3.0, 0.05]],
+	["Waffe", "energie", "Energieklinge (schneidet alles)", false, []],
+	["Rüstung", "ruestung", "Rüstung (goldener Schein)", 0, ["Keine", "Leichte", "Schwere"]],
 	["Gegner", "anzahl", "Gegner pro Spieler", 4, [1, 12, 1]],
 	["Gegner", "leben", "Leben", 40, [10, 300, 5]],
 	["Gegner", "angreifer_max", "Greifen gleichzeitig an (Automatisch: 2, ab 7 Gegnern 3)", 0, ["Automatisch", "1", "2", "3", "4", "5", "6"]],
@@ -27,7 +29,7 @@ const DEFS := [
 	["Steuerung", "empfindlichkeit", "Mausempfindlichkeit", 4.2, [0.6, 15.0, 0.2]],
 	["Anzeige", "fps", "Bilder pro Sekunde anzeigen", false, []],
 ]
-const WEAPON_KEYS := ["laenge", "gewicht", "schwerpunkt", "schaerfe", "tempo"]
+const WEAPON_KEYS := ["laenge", "gewicht", "schwerpunkt", "schaerfe", "tempo", "energie"]
 
 static var persist := true      ## Tests schalten das ab
 static var _values := {}
@@ -99,9 +101,10 @@ static func as_text() -> String:
 
 
 static func weapon() -> Weapon:
-	return Weapon.from_array(WEAPON_KEYS.map(func(k: String) -> Variant: return value(k)))
+	return Weapon.from_array(WEAPON_KEYS.map(func(k: String) -> float: return float(value(k))))
 
 
 static func put_preset(key: String) -> void:
 	for i in 4:
 		put(WEAPON_KEYS[i], Weapon.PRESETS[key][i])
+	put("energie", key == Weapon.ENERGY)

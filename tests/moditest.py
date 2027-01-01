@@ -9,10 +9,10 @@ from leitung import proxy
 G = sys.argv[1]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Modus -> Sekunden Host, Sekunden Mitspieler, wann er dazukommt, Schalter Host, Schalter Mitspieler
-RUNS = {"arena": (34, 28, 2, ["stark=1", "wechsel=belagerung", "verlust=1"], []),
+RUNS = {"arena": (34, 28, 2, ["stark=1", "wechsel=belagerung", "treffer=1"], []),
         "verteidigung": (34, 22, 9, [], []),        # kommt mitten im Kampf dazu
-        "belagerung": (32, 27, 2, [], []),
-        "heli": (32, 20, 2, [], ["tausch=1"])}      # übernimmt das Steuer und geht früher
+        "belagerung": (32, 27, 2, ["einstieg=5"], []),
+        "heli": (32, 20, 2, ["einstieg=6"], ["tausch=1"])}      # übernimmt das Steuer und geht früher
 chosen = sys.argv[2:] or list(RUNS)
 ok = True
 
@@ -79,8 +79,7 @@ for mode in chosen:
         check("mehrere Runden geschafft", max(r["runde"] for r in host) >= 2, max(r["runde"] for r in host))
         check("Mitspieler sieht dieselbe Runde", sum(h["runde"] == r["runde"] for h, r in both) > len(both) * 0.9)
         check("Wechsel zur Belagerung kommt an", mate[-1]["modus"] == "belagerung" and "gen" in mate[-1], mate[-1]["modus"])
-        check("Niederlage kommt an", any(r.get("ende") == 2 for r in mate))
-        check("danach geht es neu los", any(r.get("gen", 0) >= 2 and r.get("ende") == 0 for r in mate))
+        check("Treffer kommen an", any(r.get("treffer", 0) >= 4 for r in mate))
         continue
     lab = [(h, r) for h, r in both if "gen" in r]
     check("Getroffene stimmen überein", high([abs(h["besiegt"] - r["besiegt"]) for h, r in lab]) < 45 and (host[-1]["besiegt"] > 0 or mode != "verteidigung"),
@@ -98,8 +97,10 @@ for mode in chosen:
         check("Wellen stimmen", sum(h["welle"] == r["welle"] for h, r in lab) > len(lab) * 0.85)
     else:
         check("Gebäude zerstört", min(r["haeuser"] for r in host) < host[0]["haeuser"])
+        check("Gegner wehren sich bei beiden", any(r.get("luft", 0) > 0 for r in host) and any(r.get("luft", 0) > 0 for r in mate))
         check("Ziele stimmen überein", sum(abs(h["haeuser"] - r["haeuser"]) <= 1 for h, r in lab) > len(lab) * 0.85)
     if mode == "heli":
+        check("späterer Einstieg kommt an", host[0].get("stufe", 6) == 6 and any(r.get("stufe") == 6 for r in mate))
         gaps = [sum((a - b) ** 2 for a, b in zip(h["heli"], r["heli"])) ** 0.5 for h, r in lab]
         check("beide sitzen im selben Helikopter", high(gaps) < 8.0, f"90 % unter {high(gaps):.1f} m")
         check("Plätze getauscht", any(h["pilot"] == r["id"] and not r["schuetze"] and h["schuetze"] for h, r in lab))

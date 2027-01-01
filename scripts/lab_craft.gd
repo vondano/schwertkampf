@@ -5,9 +5,10 @@ extends LabControl
 ## Vereinfacht wie in Battlefield: geflogen wird dorthin, wo die Nase hinzeigt.
 
 ## home = Parkplatz, gear = Höhe über Boden, turn = Drehraten (Nicken, Rollen, Gieren) in rad/s,
+## level = wie schnell es sich von selbst gerade stellt. Vieles davon lässt sich im Spiel verstellen, siehe LabTune.
 ## speed = [langsamste, Reise, höchste], stall = darunter sackt er ab, seat = Platz des Schützen
 const SPECS := {
-	"heli": {"name": "Helikopter", "rotor": true, "home": Vector3(20, 0, 36), "gear": 1.5, "turn": Vector3(1.3, 1.6, 1.3), "lift": 9.0, "drag": 0.13,
+	"heli": {"name": "Helikopter", "rotor": true, "home": Vector3(20, 0, 36), "gear": 1.5, "turn": Vector3(1.3, 1.6, 1.3), "lift": 9.0, "drag": 0.13, "level": 0.35,
 		"start": Vector3(0, 40, 110), "cam": Vector3(0, 3.6, 13.0), "seat": Vector3(0, -0.9, -3.4), "tone": "rotor",
 		"pilot": [{"name": "Raketen", "type": "rakete", "rate": 5.0, "radius": 4.5, "power": 0.9, "speed": 85.0}],
 		"gunner": [{"name": "Bordkanone", "type": "spur", "rate": 8.0, "radius": 2.3, "power": 0.8, "speed": 280.0}]},
@@ -16,11 +17,11 @@ const SPECS := {
 		"pilot": [{"name": "Bordkanone", "type": "spur", "rate": 28.0, "radius": 2.5, "power": 0.9, "speed": 480.0, "every": 2, "brrt": true},
 			{"name": "Raketen", "type": "rakete", "rate": 1.6, "radius": 8.0, "power": 1.1, "speed": 170.0}],
 		"gunner": [{"name": "Bomben", "type": "bombe", "rate": 1.6, "radius": 13.0, "power": 1.4}]},
-	"doppel": {"name": "Doppeldecker", "home": Vector3(62, 0, 48), "gear": 1.3, "turn": Vector3(1.3, 1.8, 0.7), "speed": [16.0, 28.0, 44.0], "accel": 0.45, "stall": 13.0, "grip": 3.5,
+	"doppel": {"name": "Doppeldecker", "home": Vector3(62, 0, 48), "gear": 1.3, "turn": Vector3(1.3, 1.8, 0.7), "speed": [16.0, 28.0, 44.0], "accel": 0.45, "stall": 13.0, "grip": 3.5, "level": 0.7,
 		"start": Vector3(0, 60, 260), "cam": Vector3(0, 2.6, 9.5), "seat": Vector3(0, 0.9, 1.4), "tone": "propeller", "alt": 70.0, "run": 210.0,
 		"pilot": [{"name": "Zwillings-MG", "type": "mg", "rate": 15.0}],
 		"gunner": [{"name": "Bomben", "type": "bombe", "rate": 1.5, "radius": 7.0, "power": 1.0}, {"name": "Heck-MG", "type": "mg", "rate": 13.0}]},
-	"drache": {"name": "Drachenflieger", "home": Vector3(76, 0, 48), "gear": 1.2, "turn": Vector3(1.1, 1.3, 0.6), "speed": [9.0, 15.0, 30.0], "accel": 0.0, "stall": 9.0, "grip": 3.5,
+	"drache": {"name": "Drachenflieger", "home": Vector3(76, 0, 48), "gear": 1.2, "turn": Vector3(1.1, 1.3, 0.6), "speed": [9.0, 15.0, 30.0], "accel": 0.0, "stall": 9.0, "grip": 3.5, "level": 0.7,
 		"start": Vector3(0, 95, 230), "cam": Vector3(0, 1.8, 7.0), "seat": Vector3(0, -0.8, 0), "tone": "wind", "alt": 80.0, "run": 170.0,
 		"pilot": [{"name": "Handgranaten", "type": "bombe", "rate": 1.4, "radius": 4.0, "power": 0.8}],
 		"gunner": [{"name": "Handgranaten", "type": "bombe", "rate": 1.8, "radius": 4.0, "power": 0.8}]},
@@ -42,6 +43,7 @@ var grounded := true
 var hot := false                ## Wärmebild an
 var weapon := 0
 var _stick := Vector2.ZERO
+var _rates := Vector3.ZERO      ## Drehraten, hinken bei eingestellter Trägheit hinterher
 var _spin: Array[Node3D] = []
 var _trigger := [false, false]
 var _wait := [0.0, 0.0]
@@ -198,6 +200,7 @@ func airborne_start() -> void:
 	grounded = false
 	speed = 0.0 if spec.has("rotor") else spec.speed[1]
 	vel = Vector3.FORWARD * speed
+	_rates = Vector3.ZERO
 	gunner = false
 	_outbound = false
 
@@ -243,6 +246,7 @@ func enter() -> void:
 		airborne_start()
 		lab.say("Ein Schlepper hat dich hochgezogen. Aufwinde (helle Säulen) tragen dich weiter.", 5.0)
 	_stick = Vector2.ZERO
+	_rates = Vector3.ZERO
 	_trigger = [false, false]
 	_cam = basis
 	_auto_yaw = _heading()
@@ -296,7 +300,7 @@ func look(move: Vector2) -> void:
 		_gy -= move.x * fine
 		_gp = clampf(_gp - move.y * fine, -1.5, 0.35)
 	else:
-		_stick += Vector2(move.x, move.y * (-1.0 if lab.opt.invert else 1.0)) * 0.011
+		_stick += Vector2(move.x, move.y * (-1.0 if lab.opt.invert else 1.0)) * 0.011 * _tuned("maus")
 		_stick = _stick.limit_length(1.0)
 
 
@@ -352,6 +356,11 @@ func key(code: Key) -> bool:
 				lab.say("Wärmebild gibt es nur auf dem Platz des Schützen (C).")
 		KEY_V:
 			cockpit = not cockpit
+		KEY_G:
+			if lab.tune.visible:
+				lab.tune.close()
+			else:
+				lab.tune.open()
 		_:
 			return false
 	return true
@@ -417,6 +426,18 @@ func _finish(dt: float) -> void:
 		_show_lift()
 
 
+func _tuned(what: String) -> float:
+	return LabTune.value(kind, what)
+
+
+## Drehung in diesem Schritt: Nicken, Rollen, Gieren
+func _turned(strength: float, dt: float) -> Basis:
+	var want := Vector3(_stick.y * _tuned("nick"), -_stick.x * _tuned("roll"), -axis(KEY_A, KEY_D) * _tuned("gier")) * strength
+	var lag := _tuned("traege")
+	_rates = want if lag < 0.01 else _rates.lerp(want, 1.0 - exp(-dt / lag))
+	return Basis(Vector3.RIGHT, _rates.x * dt) * Basis(Vector3.BACK, _rates.y * dt) * Basis(Vector3.UP, _rates.z * dt)
+
+
 func _heading() -> float:
 	return atan2(basis.z.x, basis.z.z)
 
@@ -424,7 +445,6 @@ func _heading() -> float:
 func _hover(dt: float) -> void:
 	var easy: bool = spec.has("easy") or gunner
 	var up := axis(KEY_CTRL, KEY_SPACE) if spec.has("easy") else axis(KEY_S, KEY_W)
-	var turn: Vector3 = spec.turn
 	if _returning:
 		easy = true
 	if easy:
@@ -437,7 +457,7 @@ func _hover(dt: float) -> void:
 			want.x = 0.0
 			up = axis(KEY_CTRL, KEY_SPACE)
 		else:
-			yaw -= _stick.x * turn.z * 1.6 * dt
+			yaw -= _stick.x * _tuned("gier") * 1.6 * dt
 		if _returning:
 			var home := atan2(position.x, position.z)
 			yaw = rotate_toward(yaw, home, 1.2 * dt)
@@ -447,19 +467,18 @@ func _hover(dt: float) -> void:
 		_auto_yaw = yaw
 		var lean := 0.22 if gunner else 0.42
 		var goal := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, want.y * lean) * Basis(Vector3.BACK, -want.x * lean)
-		basis = basis.slerp(goal, 1.0 - exp(-4.0 * dt)).orthonormalized()
+		basis = basis.slerp(goal, 1.0 - exp(-4.0 / (1.0 + _tuned("traege") * 4.0) * dt)).orthonormalized()
 	elif not grounded:
-		var turned := Basis(Vector3.RIGHT, _stick.y * turn.x * dt) * Basis(Vector3.BACK, -_stick.x * turn.y * dt) * Basis(Vector3.UP, -axis(KEY_A, KEY_D) * turn.z * dt)
-		basis = (basis * turned).orthonormalized()
+		basis = (basis * _turned(1.0, dt)).orthonormalized()
 		# Ohne Eingabe richtet er sich ganz langsam auf.
 		if _stick.length() < 0.05:
-			basis = basis.slerp(Basis(Vector3.UP, _heading()), 1.0 - exp(-0.35 * dt)).orthonormalized()
+			basis = basis.slerp(Basis(Vector3.UP, _heading()), 1.0 - exp(-_tuned("gerade") * dt)).orthonormalized()
 	else:
 		basis = basis.slerp(Basis(Vector3.UP, _heading()), 1.0 - exp(-6.0 * dt)).orthonormalized()
 	# Auftrieb gleicht das Gewicht aus, solange er halbwegs gerade steht.
-	var lift := 9.8 / clampf(basis.y.y, 0.75, 1.0) + up * float(spec.lift)
+	var lift := 9.8 / clampf(basis.y.y, 0.75, 1.0) + up * _tuned("schub")
 	vel += (basis.y * lift + Vector3.DOWN * 9.8) * dt
-	var flat := exp(-float(spec.drag) * dt)
+	var flat := exp(-_tuned("luft") * dt)
 	vel.x *= flat
 	vel.z *= flat
 	vel.y *= exp(-0.9 * dt)
@@ -469,43 +488,43 @@ func _hover(dt: float) -> void:
 
 
 func _glide(dt: float) -> void:
-	var limits: Array = spec.speed
-	var turn: Vector3 = spec.turn
+	# Weniger Luftwiderstand macht schneller.
+	var air := 1.0 / sqrt(_tuned("luft"))
+	var limits: Array = [spec.speed[0], maxf(spec.speed[1] * air, spec.speed[0]), maxf(spec.speed[2] * air, spec.speed[0] * 1.1)]
 	var nose := -basis.z
 	var thrust := axis(KEY_S, KEY_W)
 	if spec.accel > 0.0:
 		var goal: float = limits[1] + (thrust * (limits[2] - limits[1]) if thrust > 0.0 else thrust * (limits[1] - limits[0]))
 		if grounded:
 			goal = limits[2] if thrust > 0.0 else 0.0
-		speed += (goal - speed) * float(spec.accel) * (0.45 if grounded else 1.0) * dt
+		speed += (goal - speed) * _tuned("schub") * (0.45 if grounded else 1.0) * dt
 		speed -= nose.y * 9.8 * 0.55 * dt
 	else:
 		# Ohne Motor: Tempo kommt nur aus der Höhe
-		speed += (-nose.y * 9.8 - 0.0055 * speed * speed) * dt
+		speed += (-nose.y * 9.8 - 0.0055 * _tuned("luft") * speed * speed) * dt
 	speed = clampf(speed, 0.0, limits[2] * 1.35)
 	# Am wendigsten bei mittlerem Tempo
 	var agile := clampf(1.15 - absf(speed - limits[1]) / limits[2], 0.45, 1.0)
 	if grounded:
 		agile *= clampf(speed / (limits[0] * 1.1), 0.0, 1.0)
-		var up_only := maxf(_stick.y, 0.0) * turn.x * agile * dt
+		var up_only := maxf(_stick.y, 0.0) * _tuned("nick") * agile * dt
 		var yaw := _heading() - axis(KEY_A, KEY_D) * 0.7 * dt * clampf(speed / 5.0, 0, 1)
 		var pitch := clampf(asin(clampf(nose.y, -1, 1)) + up_only - (0.4 * dt if _stick.y < 0.1 else 0.0), 0.0, 0.3)
 		basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	else:
-		var turned := Basis(Vector3.RIGHT, _stick.y * turn.x * agile * dt) * Basis(Vector3.BACK, -_stick.x * turn.y * agile * dt) * Basis(Vector3.UP, -axis(KEY_A, KEY_D) * turn.z * agile * dt)
-		basis = (basis * turned).orthonormalized()
+		basis = (basis * _turned(agile, dt)).orthonormalized()
+		if _stick.length() < 0.06 and _tuned("gerade") > 0.0 and absf(basis.z.y) < 0.95:
+			basis = basis.slerp(Basis(Vector3.UP, _heading()) * Basis(Vector3.RIGHT, asin(clampf(-basis.z.y, -1, 1))), 1.0 - exp(-_tuned("gerade") * dt)).orthonormalized()
 		if spec.stall > 0.0:
-			# Kleine Flieger legen sich in der Schräglage von selbst in die Kurve und richten sich wieder auf.
+			# Kleine Flieger legen sich in der Schräglage von selbst in die Kurve.
 			basis = (Basis(Vector3.UP, basis.x.y * 0.8 * dt) * basis).orthonormalized()
-			if _stick.length() < 0.06:
-				basis = basis.slerp(Basis(Vector3.UP, _heading()) * Basis(Vector3.RIGHT, asin(clampf(-basis.z.y, -1, 1))), 1.0 - exp(-0.7 * dt)).orthonormalized()
 			if speed < spec.stall:
 				# Zu langsam: Die Nase sackt ab.
 				var drop := -basis.z.cross(Vector3.UP)
 				if drop.length() > 0.05:
 					basis = (Basis(drop.normalized(), -(1.0 - speed / spec.stall) * 1.6 * dt) * basis).orthonormalized()
 	nose = -basis.z
-	vel = vel.lerp(nose * speed, 1.0 - exp(-float(spec.grip) * dt))
+	vel = vel.lerp(nose * speed, 1.0 - exp(-_tuned("folgt") * dt))
 	if spec.accel == 0.0 and not grounded:
 		position.y += (_lift() - 0.6) * dt
 	position += vel * dt
@@ -713,8 +732,8 @@ func info() -> String:
 		else:
 			text += "Maus: Nase und Rollen   Tempo kommt aus der Höhe, Aufwind aus den hellen Säulen und über Explosionen"
 	if lab.mission:
-		return text + ("\nC: Plätze tauschen" if lab.koop.mates else "\nC: Platz wechseln") + "   V: Cockpit"
-	return text + "\nC: Platz wechseln   V: Cockpit   E: aussteigen (in der Luft mit Fallschirm)"
+		return text + ("\nC: Plätze tauschen" if lab.koop.mates else "\nC: Platz wechseln") + "   V: Cockpit   G: Flugverhalten"
+	return text + "\nC: Platz wechseln   V: Cockpit   G: Flugverhalten   E: aussteigen (in der Luft mit Fallschirm)"
 
 
 func sight() -> String:
