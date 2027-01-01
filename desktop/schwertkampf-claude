@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Öffnet ein Terminal mit Claude Code im Projektordner, auch von unterwegs erreichbar.
+# Ein zweiter Reiter hält den Fernzugriff für claude.ai bereit, falls er noch nicht läuft.
+set -u
+
+ORDNER="$HOME/Spiele/schwertkampf"
+CLAUDE="$HOME/.local/bin/claude"
+
+fernzugriff_laeuft() {
+	local pid
+	for pid in $(pgrep -u "$UID" -f '(^|/)claude remote-control'); do
+		[ "$(readlink "/proc/$pid/cwd")" = "$ORDNER" ] && return 0
+	done
+	return 1
+}
+
+# Der erste Reiter ist immer Claude Code, der Fernzugriff kommt nur bei Bedarf dazu.
+WEITERE=()
+if ! fernzugriff_laeuft; then
+	REITER=$(mktemp)
+	trap 'rm -f "$REITER"' EXIT
+	echo "title: Fernzugriff;; workdir: $ORDNER;; command: $CLAUDE remote-control" > "$REITER"
+	WEITERE=(--tabs-from-file "$REITER")
+fi
+
+konsole --separate --workdir "$ORDNER" "${WEITERE[@]}" -e "$CLAUDE" --remote-control Schwertkampf

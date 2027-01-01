@@ -106,3 +106,9 @@ Bei jeder Änderung am Netzwerk oder Kampf `config/version` in `project.godot` e
 1. Gegnergruppen, Arten des Anvisierens und Schweif ausprobieren, Lieblingswerte übernehmen
 2. Die vier Modi im Koop ausprobieren, dann einzeln weiterbauen
 3. Kombis zu zweit
+
+## Verknüpfungen auf dem Desktop (Linux, KDE)
+`bash desktop/einrichten.sh` legt zwei Verknüpfungen an:
+
+- **Schwertspiel (aktuell)** holt den neuesten Stand von `main` in eine eigene Kopie und startet ihn mit Godot 4.8 aus `~/Godot`. Ohne Internet startet die zuletzt geholte Version.
+- **Schwertkampf mit Claude** öffnet Claude Code im Ordner `~/Spiele/schwertkampf`, auch von unterwegs erreichbar.

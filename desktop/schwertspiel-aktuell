@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Holt den neuesten Stand von main und startet ihn mit Godot 4.8.
+# Nutzt eine eigene Kopie. Der Arbeitsordner wird nie verändert.
+# Mit --nur-aktualisieren wird nur geholt und nicht gestartet.
+set -u
+
+ARBEIT="$HOME/Spiele/schwertkampf"
+KOPIE="$HOME/.local/share/schwertspiel-aktuell"
+STAND="$KOPIE/.git/importierter-stand"
+
+melde() { notify-send -a Schwertspiel -i input-gaming "Schwertspiel" "$1" 2>/dev/null; echo "$1"; }
+abbruch() { kdialog --title Schwertspiel --error "$1" 2>/dev/null; echo "$1" >&2; exit 1; }
+
+GODOT=$(ls "$HOME"/Godot/Godot_v4.8*_linux.x86_64 2>/dev/null | sort -V | tail -n 1)
+[ -x "$GODOT" ] || abbruch "Godot 4.8 fehlt in $HOME/Godot."
+
+# Gleicher Zugang zu GitHub wie im Arbeitsordner, aber ohne Rückfragen
+export GIT_TERMINAL_PROMPT=0
+SSH_BEFEHL=$(git -C "$ARBEIT" config core.sshcommand || echo ssh)
+export GIT_SSH_COMMAND="$SSH_BEFEHL -o BatchMode=yes -o ConnectTimeout=5"
+
+# Läuft das Spiel schon, bleibt die Kopie unangetastet.
+exec 9>"$KOPIE.lock"
+if flock -n 9; then
+	if [ ! -d "$KOPIE/.git" ]; then
+		melde "Wird zum ersten Mal eingerichtet ..."
+		ADRESSE=$(git -C "$ARBEIT" remote get-url origin) || abbruch "Der Ordner $ARBEIT fehlt."
+		rm -rf "$KOPIE.neu"
+		timeout 120 git clone -q --branch main "$ADRESSE" "$KOPIE.neu" 9>&- \
+			|| abbruch "Das erste Einrichten braucht Internet und Zugang zu GitHub."
+		mv "$KOPIE.neu" "$KOPIE"
+	elif timeout 20 git -C "$KOPIE" fetch -q origin main 9>&-; then
+		git -C "$KOPIE" reset -q --hard origin/main || abbruch "Die neue Version ließ sich nicht einspielen."
+	else
+		melde "GitHub nicht erreichbar, es startet die zuletzt geholte Version."
+	fi
+	JETZT=$(git -C "$KOPIE" rev-parse HEAD)
+	if [ "$JETZT" != "$(cat "$STAND" 2>/dev/null)" ]; then
+		melde "Neue Version wird vorbereitet ..."
+		timeout 300 "$GODOT" --headless --path "$KOPIE" --import 9>&- \
+			|| abbruch "Die neue Version ließ sich nicht vorbereiten."
+		echo "$JETZT" > "$STAND"
+	fi
+fi
+flock -s 9
+
+[ "${1:-}" = "--nur-aktualisieren" ] && exit 0
+exec "$GODOT" --path "$KOPIE" "$@"
