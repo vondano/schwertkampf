@@ -52,6 +52,20 @@ Killstreaks, Level-Editor, Aufbau, Verteidigung, Regler.
 Speichert von selbst in `level.json` (unter Linux `~/.local/share/godot/app_userdata/Schwertspiel/`).
 "Als Text kopieren" legt das Level in die Zwischenablage.
 
+## Modi
+Oben im Hauptmenü auswählen, dann "Allein spielen" oder "Koop hosten". Im Koop wählt der Host
+für alle und kann mit **Esc** oder **Tab** auch mittendrin wechseln. Alles ist eine erste Fassung zum Ausprobieren.
+
+- **Freier Kampf:** wie bisher.
+- **Arena:** Sind alle Gegner besiegt, kommt die nächste Runde, mit mehr und stärkeren Gegnern.
+  Danach gibt es etwas Leben zurück, und Gefallene sind wieder dabei. Fallen alle, geht es bei Runde 1 los.
+- **Verteidigung:** wie im Labor, alle Waffen und Fluggeräte sind frei. Cruise Missile und AC-130 verdient man sich gemeinsam.
+- **Belagerung:** Jeder steuert ein Katapult auf dem Hügel. Maus: zielen, Linksklick: werfen.
+  Nach 30 Sekunden wirft das Lager zurück. Ist alles zerstört, kommt ein größeres Lager.
+  Ein kaputtes Katapult ist nach 12 Sekunden repariert. Sind alle gleichzeitig kaputt, beginnt das Lager von vorn.
+- **Helikopter-Mission:** Einer fliegt, der andere schießt, **C** tauscht die Plätze. Roter Rauch zeigt die Basis.
+  Ist sie zerstört, kommt eine größere.
+
 ## Koop
 Einer klickt auf "Koop hosten", die anderen tragen seine Adresse ein und klicken
 auf "Koop beitreten". Port: **24555 UDP**, muss beim Host freigegeben sein.
@@ -71,6 +85,9 @@ Bis zu 6 Spieler, Einsteigen geht jederzeit. Alle brauchen dieselbe Version.
 - `scripts/player_brain.gd`, `scripts/ai_brain.gd`: Steuerung durch Spieler bzw. KI
 - `scripts/main.gd`: Runden, Kamera, Anzeige
 - `scripts/net.gd`: Verbindung und Nachrichten
+- `scripts/arena.gd`: Regeln der Arena (**Gegnerzahl, Leben, Waffen je Runde**)
+- `scripts/lab_mission.gd`: Belagerung und Helikopter-Mission (**Stellschrauben stehen ganz oben**)
+- `scripts/lab_catapult.gd`: das Katapult, `scripts/lab_koop.gd`: Koop für das Labor, `scripts/lab_mate.gd`: wie man Mitspieler sieht
 - `scripts/menu.gd`: Menü
 - `scripts/overlay.gd`: Zielmarken
 - `scripts/sfx.gd`: Geräusche und Partikel
@@ -81,9 +98,11 @@ Bis zu 6 Spieler, Einsteigen geht jederzeit. Alle brauchen dieselbe Version.
 - `scripts/lab_guns.gd`: Bodenwaffen (**Tabelle `GUNS`**), `lab_waves.gd`: Verteidigung, `lab_world.gd`: Landschaft
 - `tests/labor.gd`, `tests/arsenal.gd`: Selbsttests des Labors, `tests/alle.sh`: alle zusammen
 - `tests/smoke.gd`, `tests/netztest.py`: Selbsttests
+- `tests/modi_allein.gd`, `tests/moditest.py`: Selbsttests der Modi, allein und zu zweit
 
 Bei jeder Änderung am Netzwerk oder Kampf `config/version` in `project.godot` erhöhen.
 
 ## Nächste Schritte
 1. Gegnergruppen, Arten des Anvisierens und Schweif ausprobieren, Lieblingswerte übernehmen
-2. Kombis zu zweit
+2. Die vier Modi im Koop ausprobieren, dann einzeln weiterbauen
+3. Kombis zu zweit

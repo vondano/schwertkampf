@@ -37,18 +37,21 @@ func reset() -> void:
 func tick(dt: float) -> void:
 	if not lab.opt.defend or lost:
 		return
+	if lab.koop and not lab.koop.host():
+		_wait = maxf(_wait - dt, 0.0) if lab.alive == 0 else PAUSE
+		return
 	for what: String in PRICE:
 		if lab.kills / int(PRICE[what]) > _paid[what]:
 			_paid[what] += 1
 			stock[what] += 1
-			lab.say("Cruise Missile bereit (M)" if what == "rakete" else "AC-130 bereit (N)")
+			lab.tell("Cruise Missile bereit (M)" if what == "rakete" else "AC-130 bereit (N)")
 	if lab.alive == 0:
 		_wait -= dt
 		if _wait <= 0.0:
 			_wait = PAUSE
 			number += 1
 			_spawn()
-			lab.say("Welle %d" % number)
+			lab.tell("Welle %d" % number)
 		return
 	_hack -= dt
 	var strike := _hack <= 0.0
@@ -65,7 +68,7 @@ func tick(dt: float) -> void:
 	if life <= 0.0:
 		life = 0.0
 		lost = true
-		lab.say("Die Stellung ist gefallen. Geschafft: %d Wellen. R für einen neuen Versuch" % (number - 1), 12.0)
+		lab.tell("Die Stellung ist gefallen. Geschafft: %d Wellen. %s für einen neuen Versuch" % [number - 1, "R" if lab.koop == null else "Der Host drückt R"], 12.0)
 
 
 ## Wer vor der Mauer steht, schlägt Steine heraus: je mehr Leute, desto schneller.
@@ -79,12 +82,17 @@ func _break_wall(g: Lab.Group, way: Vector3) -> void:
 			lab._shatter(b, hit[1], way * 1.5, randf() < 0.6)
 
 
-func _spawn() -> void:
-	# Leere Gruppen vom letzten Mal wegräumen
+## Leere Gruppen vom letzten Mal wegräumen
+func sweep() -> void:
 	for g in lab.groups.duplicate():
 		if g.left == 0:
 			g.node.queue_free()
 			lab.groups.erase(g)
+
+
+func _spawn() -> void:
+	sweep()
+	var first := lab.groups.size()
 	var size := int(lab.opt["size"])
 	var total := mini(60 + number * 40, 3000)
 	var count := ceili(float(total) / size)
@@ -99,6 +107,22 @@ func _spawn() -> void:
 		g.speed = minf(2.6 + number * 0.12, 5.0) * randf_range(0.9, 1.1)
 		lab.alive += some
 	lab._show_shadows()
+	if lab.koop:
+		lab.koop.announce_groups(lab.groups.slice(first))
+
+
+## Stand für die Mitspieler
+func status() -> Array:
+	return [number, life, lost, stock.rakete, stock.ac130, _wait]
+
+
+func load_status(s: Array) -> void:
+	number = s[0]
+	life = s[1]
+	lost = s[2]
+	stock.rakete = s[3]
+	stock.ac130 = s[4]
+	_wait = s[5]
 
 
 ## Darf dieser Killstreak benutzt werden? Außerhalb der Verteidigung immer.
@@ -107,6 +131,8 @@ func spend(what: String) -> bool:
 		return true
 	if stock[what] > 0:
 		stock[what] -= 1
+		if lab.koop and not lab.koop.host():
+			lab.koop.note(["U", what])
 		return true
 	lab.say("Noch %d Gegner bis dahin" % (int(PRICE[what]) - lab.kills % int(PRICE[what])))
 	return false
